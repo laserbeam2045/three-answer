@@ -3,7 +3,7 @@ import { applyAction, createRoom, tick } from "@/lib/engine";
 import { redact } from "@/lib/redact";
 import { publicIdOf } from "@/lib/publicId";
 import { allSets, getSet } from "@/lib/sets";
-import { WIKI_GUESS_SECONDS, WIKI_MAX_REVEALS, wikiGuesserPoints } from "@/lib/wiki/constants";
+import { WIKI_GUESS_SECONDS, WIKI_MAX_REVEALS, wikiGuesserPoints, wikiRevealerPoints } from "@/lib/wiki/constants";
 import { isWikiCorrect, wikiTokens } from "@/lib/wiki/text";
 import { wikiTotalTurns } from "@/lib/wiki/engine";
 import type { PresenceMap, WikiArticle } from "@/lib/types";
@@ -116,7 +116,7 @@ describe("黒ひげWiki一発", () => {
     expect(s.wikiRound!.guesses.map((g) => g.correct)).toEqual([false, false]);
   });
 
-  it("当てたら: 刺される側は 200 − 10 × 公開数、ドボンは0点、ほかの刺す側は公開数 × 10点", () => {
+  it("当てたら: 刺される側は 200 − 10 × 公開数、刺す側は公開数 × 10点（ドボンはその半分）", () => {
     // 3回公開するので、リンクが3個以上ある記事だけにする
     const { s, run } = room(["p1", "p2", "p3"], [TOKYO_TOWER, NOBUNAGA]);
     run(HOST, { type: "start" }, 0);
@@ -133,9 +133,13 @@ describe("黒ひげWiki一発", () => {
     const r = s.wikiResults!.at(-1)!;
     expect(r.status).toBe("correct");
     expect(r.dobon).toBe("p2");
-    expect(r.points).toEqual({ p1: wikiGuesserPoints(3), p2: 0, p3: 10 });
+    // p2 は2個公開してドボン → 2 × 10点の半分で10点。p3 は1個公開で10点
+    expect(r.points).toEqual({ p1: wikiGuesserPoints(3), p2: 10, p3: 10 });
     expect(wikiGuesserPoints(3)).toBe(170);
-    expect(s.wikiScores).toEqual({ p1: 170, p2: 0, p3: 10 });
+    expect(s.wikiScores).toEqual({ p1: 170, p2: 10, p3: 10 });
+    expect(wikiRevealerPoints(3, true)).toBe(15);
+    expect(wikiRevealerPoints(1, true)).toBe(5);
+    expect(wikiRevealerPoints(3, false)).toBe(30);
   });
 
   it("公開できるリンクが尽きたら逃げ切り: 刺される側は0点、刺す側は全員が公開数 × 10点", () => {
@@ -201,7 +205,8 @@ describe("黒ひげWiki一発", () => {
       run(HOST, { type: "next" }, now++);
     }
     expect(s.phase).toBe("results");
-    expect(s.wikiScores).toEqual({ p1: 190, p2: 190 });
+    // 1個目で当てた（190点）＋ 1個公開してドボン（10点の半分で5点）
+    expect(s.wikiScores).toEqual({ p1: 195, p2: 195 });
     const rec = s.gameRecords.at(-1)!;
     expect(rec.mode).toBe("wiki");
     expect(rec.ranking).toHaveLength(2);

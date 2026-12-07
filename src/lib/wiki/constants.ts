@@ -13,13 +13,18 @@ export const WIKI_REVEAL_SECONDS = 30;
 /** 出題の最初の1つだけは、刺す側が記事を読む時間のぶん長くする */
 export const WIKI_FIRST_REVEAL_SECONDS = 45;
 /** 刺される側が答える時間（秒）。時間切れならパス */
-export const WIKI_GUESS_SECONDS = 20;
+export const WIKI_GUESS_SECONDS = 45;
 /** 刺される側の得点: 200点から、公開されたリンク1つにつき10点ずつ減る（最低10点） */
 export const WIKI_GUESSER_BASE = 200;
 export const WIKI_GUESSER_STEP = 10;
 export const WIKI_GUESSER_MIN = 10;
-/** 刺す側の得点: 自分が公開したリンク1つにつき10点（当てられたときに最後に公開した人＝ドボンは0点） */
+/** 刺す側の得点: 自分が公開したリンク1つにつき10点（当てられたときに最後に公開した人＝ドボンは、その半分） */
 export const WIKI_REVEAL_POINTS = 10;
+/** 刺す側の得点（公開した数から）。ドボンした人は半分（端数は切り捨て） */
+export function wikiRevealerPoints(reveals: number, dobon: boolean): number {
+  const p = reveals * WIKI_REVEAL_POINTS;
+  return dobon ? Math.floor(p / 2) : p;
+}
 /** この時間ポーリングが途絶えた参加者は、タブを閉じた・通信が切れたとみなして外す */
 export const WIKI_GONE_MS = 15_000;
 /** ルームで覚えておく、出した記事の数の上限（古いものから忘れる） */

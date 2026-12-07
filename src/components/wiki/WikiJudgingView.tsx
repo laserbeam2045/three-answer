@@ -34,6 +34,15 @@ export default function WikiJudgingView({ room }: { room: UseRoomResult }) {
   const correct = judged.status === "correct";
   const cancelled = judged.status === "cancelled";
   const isLast = state.wiki.remainingTurns === 0;
+  // 最後に公開されたリンク（当てられた回はドボンになったリンク）を目立たせる
+  let lastLink: number | null = null;
+  let lastOrder = 0;
+  for (const t of judged.tokens) {
+    if (t.k === "l" && t.order !== undefined && t.order > lastOrder) {
+      lastOrder = t.order;
+      lastLink = t.i;
+    }
+  }
   const youWon = (correct && judged.guesserIsYou) || (judged.status === "missed" && !judged.guesserIsYou && judged.points.some((p) => p.isYou));
 
   const onNext = () => {
@@ -129,7 +138,7 @@ export default function WikiJudgingView({ room }: { room: UseRoomResult }) {
       )}
 
       <div className="w-full">
-        <WikiArticleText tokens={judged.tokens} showBy />
+        <WikiArticleText tokens={judged.tokens} lastLink={lastLink} showBy />
         <div className="mt-2">
           <WikiCredit title={judged.title} url={judged.url} />
         </div>

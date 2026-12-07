@@ -49,7 +49,7 @@ export default function WikiRulesContent() {
           （最低{WIKI_GUESSER_MIN}点）。早く当てるほど高得点です。
         </p>
         <p>
-          刺す側は、<strong className="text-gold">自分が公開したリンクの数 × {WIKI_REVEAL_POINTS}点</strong>。ただし、当てられる直前に公開した人（ドボン）は0点です。
+          刺す側は、<strong className="text-gold">自分が公開したリンクの数 × {WIKI_REVEAL_POINTS}点</strong>。ただし、当てられる直前に公開した人（ドボン）は、その半分です。
         </p>
         <p>
           {WIKI_MAX_REVEALS}個公開しても当てられなければ、刺される側は0点、刺す側は全員が「公開した数 × {WIKI_REVEAL_POINTS}点」です。

@@ -39,6 +39,7 @@ export default function WikiQuestionView({ room }: { room: UseRoomResult }) {
   if (!state || !round) return null;
 
   const pickedToken = picked === null ? null : round.tokens.find((t) => t.k === "l" && t.i === picked);
+  const lastToken = round.lastLink === null ? null : round.tokens.find((t) => t.k === "l" && t.i === round.lastLink);
   const nextPoints = wikiGuesserPoints(round.revealedCount);
 
   const doReveal = async () => {
@@ -127,6 +128,24 @@ export default function WikiQuestionView({ room }: { room: UseRoomResult }) {
         ))}
       </ol>
 
+      {/* 最後に公開されたリンク。黒塗りの多い文章の中でも、何が公開されたかすぐ分かるように */}
+      {lastToken && lastToken.k === "l" && lastToken.t !== undefined && (
+        <div
+          key={round.lastLink}
+          className="wiki-latest rise-in flex items-center gap-2 rounded-lg px-3 py-2"
+          aria-live="polite"
+        >
+          <span className="shrink-0 text-[11px] font-bold px-1.5 py-0.5 rounded bg-crimson text-white tabular-nums">
+            {lastToken.order}個目
+          </span>
+          <span className="min-w-0 flex-1 truncate">
+            <span className="text-xs text-muted">最新の公開：</span>
+            <span className="font-display font-extrabold text-lg sm:text-xl text-ink">「{lastToken.t}」</span>
+          </span>
+          {lastToken.by && <span className="shrink-0 text-xs text-muted truncate max-w-[40%]">{lastToken.by}さん</span>}
+        </div>
+      )}
+
       {/* 刺される側の解答欄 */}
       {round.isGuesser && (
         <form
@@ -170,6 +189,7 @@ export default function WikiQuestionView({ room }: { room: UseRoomResult }) {
       <WikiArticleText
         tokens={round.tokens}
         lastLink={round.lastLink}
+        followLast
         selected={picked}
         onPick={canReveal ? (i) => setPicked(i === picked ? null : i) : undefined}
       />

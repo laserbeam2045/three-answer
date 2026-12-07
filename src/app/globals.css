@@ -1557,10 +1557,11 @@ body {
   outline: 2px solid #d97706;
   text-decoration: none;
 }
+/* 公開済みのリンク（最新のもの以外）。最新のものだけが目立つよう、控えめにする */
 .wiki-open {
   color: #2f5fb3;
   font-weight: 700;
-  background: rgba(253, 230, 138, 0.55);
+  background: rgba(47, 95, 179, 0.1);
   border-radius: 3px;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
@@ -1568,20 +1569,45 @@ body {
 .wiki-order {
   font-size: 0.6em;
   font-weight: 700;
-  color: #a8862a;
+  color: #8a94b3;
   margin-left: 1px;
 }
+/* 最後に公開されたリンク: 赤地に白い字と「最新」の札。消えずに、周りの輪がゆっくり脈打つ */
 .wiki-last {
-  animation: wiki-last 1.4s ease-out;
+  color: #fff;
+  background: #dc2626;
+  padding: 1px 3px;
+  border-radius: 4px;
+  box-shadow: 0 0 0 2px #fca5a5;
+  animation: wiki-last 1.4s ease-out infinite;
+}
+.wiki-last::before {
+  content: "最新";
+  display: inline-block;
+  margin-right: 3px;
+  padding: 0 3px;
+  font-size: 0.6em;
+  line-height: 1.5;
+  vertical-align: 0.2em;
+  border-radius: 3px;
+  background: #fff;
+  color: #dc2626;
+  font-weight: 800;
+}
+.wiki-last .wiki-order {
+  color: #fee2e2;
+}
+/* 画面の上の「最新の公開」 */
+.wiki-latest {
+  background: linear-gradient(90deg, rgba(220, 38, 38, 0.22), rgba(220, 38, 38, 0.05));
+  border: 1px solid rgba(248, 113, 113, 0.7);
 }
 @keyframes wiki-last {
   0% {
-    background: #fbbf24;
-    box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.6);
+    box-shadow: 0 0 0 2px #fca5a5, 0 0 0 2px rgba(220, 38, 38, 0.6);
   }
   100% {
-    background: rgba(253, 230, 138, 0.55);
-    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0);
+    box-shadow: 0 0 0 2px #fca5a5, 0 0 0 10px rgba(220, 38, 38, 0);
   }
 }
 @media (prefers-reduced-motion: reduce) {

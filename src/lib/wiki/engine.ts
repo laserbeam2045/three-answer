@@ -1,8 +1,8 @@
 /**
  * 黒ひげWiki一発: Wikipedia の記事の冒頭を黒塗りにし、刺す側が順番にリンクを1つずつ公開していく。
  * 刺される側（1人）は、公開されたリンクだけを手がかりに、公開ごとに1回、記事名を答える（パスもできる）。
- * - 当てたら: 刺される側は 200 − 10 × 公開数（最低10点）。最後に公開した刺す側（ドボン）は0点、
- *   ほかの刺す側は自分が公開した数 × 10点
+ * - 当てたら: 刺される側は 200 − 10 × 公開数（最低10点）。刺す側は自分が公開した数 × 10点。
+ *   ただし最後に公開した人（ドボン）はその半分
  * - 30個公開しても当てられなければ（公開できるリンクが尽きても）: 刺される側は0点、刺す側は全員、公開した数 × 10点
  * - 参加者全員が、設定した回数ずつ刺される側になったらゲーム終了。合計点で順位を決める
  *   刺される側は、まだ刺される側になった回数がいちばん少ない人から、参加順に回す
@@ -22,7 +22,7 @@ import {
   WIKI_MAX_PLAYERS,
   WIKI_MAX_REVEALS,
   WIKI_MIN_PLAYERS,
-  WIKI_REVEAL_POINTS,
+  wikiRevealerPoints,
   WIKI_REVEAL_SECONDS,
   WIKI_ROUNDS_OPTIONS,
   wikiGuesserPoints,
@@ -136,7 +136,7 @@ function finishRound(state: RoomState, status: WikiResult["status"]): void {
   const points: Record<string, number> = {};
   if (status !== "cancelled") {
     points[r.guesser] = status === "correct" ? wikiGuesserPoints(r.revealed.length) : 0;
-    for (const [t, n] of Object.entries(reveals)) points[t] = t === dobon ? 0 : n * WIKI_REVEAL_POINTS;
+    for (const [t, n] of Object.entries(reveals)) points[t] = wikiRevealerPoints(n, t === dobon);
   }
   const scores = { ...state.wikiScores! };
   for (const [t, p] of Object.entries(points)) scores[t] = (scores[t] ?? 0) + p;
