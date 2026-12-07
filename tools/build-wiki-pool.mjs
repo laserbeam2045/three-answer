@@ -5,7 +5,7 @@
  * 1. 日本語版 Wikipedia の月ごとの閲覧数上位1000記事（Wikimedia の pageviews API）を過去 MONTHS か月分集め、
  *    MIN_MONTHS か月以上上位に入った記事を「定番の有名な記事」とする（その月のニュースだけで話題になった記事を除く）
  * 2. 記事の冒頭（概要）の文章・別名（リダイレクト）を MediaWiki API で取り、出題に向かない記事を除く
- * 3. 冒頭の文章を MAX_CHARS 字ほどに切り、記事名の読み（冒頭のかっこ内）を取り出して保存する
+ * 3. 冒頭の文章を SOFT_CHARS 字（リンクが足りなければ MAX_CHARS 字）ほどに切り、記事名の読み（冒頭のかっこ内）を取り出して保存する
  *
  * 文章は Wikipedia のもの（CC BY-SA 4.0）。ゲームの答え合わせで記事へのリンクと出典を出す。
  * 使い方: node tools/build-wiki-pool.mjs
@@ -17,9 +17,11 @@ import { createHash } from "node:crypto";
 const MONTHS = 36;
 const MIN_MONTHS = 4;
 const MIN_CHARS = 60;
-const MAX_CHARS = 650;
+/** 文章の長さ。ふだんは SOFT_CHARS 字まで、公開できるリンクが足りない記事だけ MAX_CHARS 字まで */
+const SOFT_CHARS = 650;
+const MAX_CHARS = 900;
 const UA = "three-answer/0.1 (https://github.com/laserbeam2045/three-answer; quiz game data build)";
-const OUT = path.join(process.cwd(), "data", "wiki", "articles.json");
+const OUT = process.env.WIKI_OUT ? path.resolve(process.env.WIKI_OUT) : path.join(process.cwd(), "data", "wiki", "articles.json");
 const CACHE = path.join(process.cwd(), "tools", "mined", "wiki");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -28,9 +30,18 @@ async function getJson(url, cacheName) {
   const file = cacheName && path.join(CACHE, cacheName);
   if (file && fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, { headers: { "User-Agent": UA, "Api-User-Agent": UA } });
+    let res;
+    let json;
+    try {
+      res = await fetch(url, { headers: { "User-Agent": UA, "Api-User-Agent": UA } });
+      if (res.ok) json = await res.json();
+    } catch (e) {
+      // 通信が途中で切れたときは、少し待って取り直す
+      if (attempt >= 8) throw e;
+      await sleep(5000 * (attempt + 1));
+      continue;
+    }
     if (res.ok) {
-      const json = await res.json();
       if (file) {
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.writeFileSync(file, JSON.stringify(json));
@@ -119,7 +130,9 @@ async function fetchPages(titles) {
 // ---------- 3. 出題用に整える ----------
 
 /** 出題に向かない内容（アダルト、凄惨な事件など） */
-const NG = /AV女優|セクシー女優|アダルトビデオ|アダルトゲーム|ポルノ|性風俗|風俗|成人向け|殺人事件|連続殺人|死刑囚|殺害された|自殺した|テロ事件|虐殺事件|性的|わいせつ|性行為|性交|性器|自慰|手淫|陰茎|陰核|陰部|膣|射精|精液|勃起|乳首|乳房|性感|売春|買春|体位|オーガズム|フェラ|クンニ|アナル|ヌード|エロ|官能|緊縛|処女|童貞|避妊|コンドーム|ストリップ|ソープ|まんこ|ちんこ|おっぱい|グラビアアイドル/;
+const NG = /AV女優|セクシー女優|アダルトビデオ|アダルトゲーム|ポルノ|性風俗|風俗店|風俗嬢|成人向け|殺人事件|連続殺人|死刑囚|殺害された|自殺した|テロ事件|虐殺事件|性的(?:行為|暴行|虐待|関係|描写|搾取|嫌がらせ|被害|加害)|わいせつ|性行為|性交|性器|自慰|手淫|陰茎|陰核|陰部|膣|射精|精液|勃起|乳首|乳房|性感帯|売春|買春|オーガズム|フェラチオ|クンニ|(?<![ァ-ヶー])アナル(?![ァ-ヶー])|ヌード|(?<![ァ-ヶー])エロ(?![ァ-ヶー])|エロス|官能小説|緊縛|処女喪失|童貞|避妊|コンドーム|ストリップ(?:劇場|ショー|ティーズ)|ソープランド|まんこ|ちんこ|おっぱい|グラビアアイドル/;
+/** 出題する文章（冒頭の要約だけでなく、足した節も含む）に出てきたら外す言葉 */
+const TEXT_NG = /(?<!カップ)ヌード|風俗嬢/;
 /** 記事名が長すぎるもの（長いライトノベルの題など）は当てにくいので除く */
 const MAX_TITLE = 20;
 
@@ -136,6 +149,8 @@ function readingOf(text) {
 }
 const MIN_LINKS = 15;
 const ENOUGH_LINKS = 30;
+/** 冒頭部分だけではリンクが足りないときに足す、続きの節の数 */
+const MAX_EXTRA_SECTIONS = 4;
 
 // ---------- 4. 冒頭部分の HTML から、文章とリンクの位置を取り出す ----------
 
@@ -186,7 +201,8 @@ function parseLead(html) {
         if (cur && e.bold) cur.bold.push({ s: e.start, e: cur.text.length });
         if (e.para && cur) {
           cur.text = cur.text.trimEnd();
-          if (cur.text) paras.push(cur);
+          // 数式を含む段落は、数式を抜くと文がおかしくなるので使わない
+          if (cur.text && !cur.math) paras.push(cur);
           cur = null;
         }
       }
@@ -208,6 +224,7 @@ function parseLead(html) {
     ) {
       e.skip = true;
       skip++;
+      if (cur && (tag === "math" || /mwe-math/.test(cls))) cur.math = true;
     } else if (cur && tag === "a") {
       const href = attr(a, "href") ?? "";
       if (href.startsWith("/wiki/")) {
@@ -278,11 +295,13 @@ function buildArticle(page, paras) {
   };
   const open = links.filter(revealable);
 
-  // 文の切れ目で切る：リンクが十分にあり、長すぎないところまで
+  // 文の切れ目で切る：リンクが十分にあり、長すぎないところまで。
+  // ふだんは SOFT_CHARS 字まで。そこまでで公開できるリンクが MIN_LINKS 個に届かない記事だけ、MAX_CHARS 字まで延ばす
   const ends = [];
   for (let i = 0; i < text.length; i++) if (text[i] === "。" || text[i] === "\n") ends.push(i + 1);
   ends.push(text.length);
   let cut = text.length;
+  let softOk = null;
   for (const end of ends) {
     if (end > MAX_CHARS && end !== ends[0]) {
       cut = Math.max(...ends.filter((x) => x <= MAX_CHARS), ends[0]);
@@ -290,6 +309,12 @@ function buildArticle(page, paras) {
     }
     const n = open.filter((l) => l.e <= end).length;
     if (end >= MIN_CHARS && n >= ENOUGH_LINKS) { cut = end; break; }
+    if (end <= SOFT_CHARS || end === ends[0]) {
+      if (n >= MIN_LINKS) softOk = end;
+      continue;
+    }
+    if (softOk !== null) { cut = softOk; break; }
+    if (n >= MIN_LINKS) { cut = end; break; }
   }
   const body = text.slice(0, cut).replace(/\n+$/, "");
   const kept = open.filter((l) => l.e <= body.length).map((l) => [l.s, l.e]);
@@ -315,16 +340,18 @@ async function langCounts(qids) {
 const isPerson = (text) => /^[^（(\n]{1,40}[（(][^）)\n]*\d{3,4}年[^）)\n]*[-–—〜～]/.test(text);
 
 /**
- * 出題する記事の一覧（tools/wiki-famous.txt）。誰もが知っている人名・作品・地名・出来事などだけを人の目で選んだもの。
+ * 出題する記事の一覧（tools/wiki-famous.txt と、身近な言葉の tools/wiki-basic.txt）。誰もが知っている題材だけを人の目で選んだもの。
  * 一部の人しか知らないような固有名詞は入れない。候補の確認には WIKI_ALL=1 で全件を書き出し、langs（記事がある言語版の数）や
  * months（閲覧数の上位1000に入った月の数）を目安にする
  */
 const FAMOUS = new Set(
-  fs
-    .readFileSync(path.join(process.cwd(), "tools", "wiki-famous.txt"), "utf8")
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#")),
+  ["wiki-famous.txt", "wiki-basic.txt"].flatMap((name) =>
+    fs
+      .readFileSync(path.join(process.cwd(), "tools", name), "utf8")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith("#")),
+  ),
 );
 
 async function fetchSection(page, n) {
@@ -344,17 +371,13 @@ async function fetchSection(page, n) {
 
 /**
  * 出題に使う段落。冒頭部分だけでは公開できるリンクが足りない記事（有名でも冒頭が短い記事が多い）は、
- * 続く節（2つまで）の段落も足す。数式を含む記事は使わない（null）
+ * 続く節（MAX_EXTRA_SECTIONS 個まで）の段落も足す（数式を含む段落は parseLead が除く）
  */
 async function articleParas(page) {
-  const lead = await fetchSection(page, 0);
-  if (/mwe-math/.test(lead)) return null;
-  const paras = parseLead(lead);
+  const paras = parseLead(await fetchSection(page, 0));
   const count = () => paras.reduce((n, p) => n + p.links.length, 0);
-  for (let n = 1; n <= 2 && count() < ENOUGH_LINKS; n++) {
-    const html = await fetchSection(page, n);
-    if (/mwe-math/.test(html)) break;
-    paras.push(...parseLead(html));
+  for (let n = 1; n <= MAX_EXTRA_SECTIONS && count() < ENOUGH_LINKS; n++) {
+    paras.push(...parseLead(await fetchSection(page, n)));
   }
   return paras;
 }
@@ -363,9 +386,12 @@ async function main() {
   const popular = await popularTitles();
   process.stderr.write(`popular: ${popular.length}\n`);
   const monthsOf = new Map(popular.map((p) => [p.title, p.months]));
+  // 閲覧数の上位に入らない身近な題材（リンゴ・ゴリラ・富士山など）も、一覧に書いてあれば候補にする
+  const targets = [...popular.map((p) => p.title), ...[...FAMOUS].filter((t) => !monthsOf.has(t))];
+  process.stderr.write(`targets: ${targets.length}\n`);
   const all = new Map();
-  for (let i = 0; i < popular.length; i += 20) {
-    const batch = popular.slice(i, i + 20).map((p) => p.title);
+  for (let i = 0; i < targets.length; i += 20) {
+    const batch = targets.slice(i, i + 20);
     for (const p of await fetchPages(batch)) {
       if (p.missing || !p.extract) continue;
       const prev = all.get(p.id);
@@ -392,24 +418,40 @@ async function main() {
   const langs = await langCounts([...new Set([...all.values()].map((p) => p.qid).filter(Boolean))]);
 
   const out = [];
+  const rejected = [];
   const skipped = { disambiguation: 0, title: 0, short: 0, ng: 0, long: 0, links: 0, minor: 0 };
   let done = 0;
   for (const p of all.values()) {
     if (++done % 100 === 0) process.stderr.write(`lead ${done}/${all.size}\n`);
-    if (p.disambiguation) { skipped.disambiguation++; continue; }
+    if (p.disambiguation) { skipped.disambiguation++; rejected.push({ title: p.title, why: "disambiguation", redirects: p.redirects.slice(0, 5) }); continue; }
     if (skipTitle(p.title)) { skipped.title++; continue; }
-    if (NG.test(p.title) || NG.test(p.extract)) { skipped.ng++; continue; }
+    if (NG.test(p.title) || NG.test(p.extract)) {
+      skipped.ng++;
+      rejected.push({ title: p.title, why: "ng", word: (p.title.match(NG) ?? p.extract.match(NG))[0] });
+      continue;
+    }
     const title = p.title;
     if (coreTitle(title).length > MAX_TITLE) { skipped.long++; continue; }
     const paras = await articleParas(p);
-    if (!paras) { skipped.short++; continue; }
+    if (!paras) { skipped.short++; rejected.push({ title: p.title, why: "math" }); continue; }
     const { text, links } = buildArticle(p, paras);
     if (text.length < MIN_CHARS) { skipped.short++; continue; }
-    if (links.length < MIN_LINKS) { skipped.links++; continue; }
+    if (TEXT_NG.test(text)) {
+      skipped.ng++;
+      rejected.push({ title, why: "ng", word: text.match(TEXT_NG)[0] });
+      continue;
+    }
+    if (links.length < MIN_LINKS) {
+      skipped.links++;
+      // 調べる用: WIKI_ALL=1 のときは、リンクが足りずに外した記事も書き出す
+      rejected.push({ title, links: links.length, total: paras.reduce((n, x) => n + x.links.length, 0), chars: text.length });
+      continue;
+    }
     const aliases = [...new Set(p.redirects.filter((r) => !/[:/]|log\d/.test(r) && r.length <= 30).map((r) => r.trim()))]
       .filter((r) => r !== title)
       .sort((a, b) => a.length - b.length)
-      .slice(0, 40);
+      // 答えの照合に使う別名は、短いものから20個まで（データを小さくするため）
+      .slice(0, 20);
     const a = {
       id: p.id,
       title,
@@ -421,12 +463,18 @@ async function main() {
       langs: langs.get(p.qid) ?? 0,
       person: isPerson(text),
     };
-    if (process.env.WIKI_ALL !== "1" && !FAMOUS.has(title)) { skipped.minor++; continue; }
+    // 一覧には転送元の名前（「ワンピース」など）で書いてあってもよい
+    const famous = FAMOUS.has(title) || p.redirects.some((r) => FAMOUS.has(r));
+    if (process.env.WIKI_ALL !== "1" && !famous) { skipped.minor++; continue; }
     out.push(a);
   }
   out.sort((a, b) => b.months - a.months || a.id - b.id);
+  // ゲームで使わない目安（months, langs）は、確認用（WIKI_ALL=1）のときだけ残す。person は人物の記事だけに付ける
+  const final =
+    process.env.WIKI_ALL === "1" ? out : out.map(({ months, langs, person, ...rest }) => (person ? { ...rest, person } : rest));
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
-  fs.writeFileSync(OUT, JSON.stringify(out, null, 0).replace(/\},\{"id"/g, '},\n{"id"') + "\n");
+  fs.writeFileSync(OUT, JSON.stringify(final, null, 0).replace(/\},\{"id"/g, '},\n{"id"') + "\n");
+  if (process.env.WIKI_ALL === "1") fs.writeFileSync(OUT.replace(/\.json$/, "") + ".rejected.json", JSON.stringify(rejected, null, 1));
   process.stderr.write(`wrote ${out.length} articles (skipped ${JSON.stringify(skipped)}) to ${OUT}\n`);
 }
 

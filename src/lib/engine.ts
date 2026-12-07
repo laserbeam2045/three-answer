@@ -6,6 +6,7 @@ import type {
   QuestionSet,
   Role,
   RoomState,
+  WikiStats,
 } from "./types";
 import { ROLES, isActive } from "./types";
 import { judge } from "./judge";
@@ -234,7 +235,9 @@ export function applyAction(
   /** ひと文字リーグの問題の候補（開始・次の問題で使う。サーバーが読み込んで渡す） */
   mojiPool?: MojiPool,
   /** 黒ひげWiki一発の記事の候補（開始・次の出題で使う） */
-  wikiPool?: WikiPool
+  wikiPool?: WikiPool,
+  /** 黒ひげWiki一発の、記事ごとのこれまでの記録（難しさの見込みに使う。無ければ補正なし） */
+  wikiStats?: WikiStats
 ): void {
   normalizeRoom(state);
   ensureClient(state, token);
@@ -336,7 +339,7 @@ export function applyAction(
     case "start": {
       if (bomber) return bomberStart(state, token, presence, now, getBomberSet);
       if (moji) return mojiStart(state, token, presence, now, mojiPool);
-      if (wiki) return wikiStart(state, token, presence, now, wikiPool);
+      if (wiki) return wikiStart(state, token, presence, now, wikiPool, wikiStats);
       if (state.phase !== "lobby") throw new EngineError("すでに開始しています");
       if (token !== state.hostToken)
         throw new EngineError("ルーム作成者のみゲームを開始できます");
@@ -390,7 +393,7 @@ export function applyAction(
     case "next": {
       if (bomber) return bomberNext(state, token, now, getBomberSet);
       if (moji) return mojiNext(state, token, now, mojiPool);
-      if (wiki) return wikiNext(state, token, now, wikiPool);
+      if (wiki) return wikiNext(state, token, now, wikiPool, wikiStats);
       if (state.phase !== "judging") throw new EngineError("判定フェーズではありません");
       if (token !== state.hostToken)
         throw new EngineError("次へ進めるのはルーム作成者のみです");

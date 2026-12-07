@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import TimerBar from "@/components/TimerBar";
 import WikiArticleText from "@/components/wiki/WikiArticleText";
 import { WikiScoreboard } from "@/components/wiki/WikiPlayersPanel";
-import { wikiGuesserPoints } from "@/lib/wiki/constants";
+import { WIKI_MISS_PENALTY, wikiGuesserPoints } from "@/lib/wiki/constants";
 import type { UseRoomResult } from "@/hooks/useRoom";
 
 /**
@@ -40,7 +40,11 @@ export default function WikiQuestionView({ room }: { room: UseRoomResult }) {
 
   const pickedToken = picked === null ? null : round.tokens.find((t) => t.k === "l" && t.i === picked);
   const lastToken = round.lastLink === null ? null : round.tokens.find((t) => t.k === "l" && t.i === round.lastLink);
-  const nextPoints = wikiGuesserPoints(round.revealedCount);
+  const missCount = round.guesses.filter((g) => !g.correct && !g.pass).length;
+  const difficulty = { expected: round.expected, baseline: round.baseline };
+  const nextPoints = wikiGuesserPoints(round.revealedCount, missCount, difficulty);
+  // 記録から難しさが分かっている記事だけ、見込みを出す（記録が無いうちは補正なし）
+  const rated = round.expected !== round.baseline;
 
   const doReveal = async () => {
     if (picked === null || sending) return;
@@ -79,6 +83,7 @@ export default function WikiQuestionView({ room }: { room: UseRoomResult }) {
     status = canGuess ? (
       <>
         <span className="text-gold-2 font-extrabold">記事名を答えてください。</span>今当てれば{nextPoints}点
+        <span className="text-muted">（はずれると−{WIKI_MISS_PENALTY}点）</span>
       </>
     ) : (
       <>
@@ -111,6 +116,19 @@ export default function WikiQuestionView({ room }: { room: UseRoomResult }) {
           <span className="text-muted font-normal font-sans text-xs"> / 最大{round.revealedCount + round.remaining}</span>
         </p>
       </div>
+
+      {/* 記事の難しさ（これまでの記録から）と、得点の目安 */}
+      <p className="text-[11px] sm:text-xs text-muted leading-snug">
+        {rated ? (
+          <>
+            この記事は平均<span className="text-ink font-bold tabular-nums">{round.expected}</span>個目で正解
+            （全体の平均{round.baseline}個目）。得点は難しさで補正されます
+          </>
+        ) : (
+          <>この記事はまだ記録が少ないので、難しさの補正はありません</>
+        )}
+        ／刺す側は公開1個<span className="text-ink font-bold tabular-nums">{round.revealValue}</span>点
+      </p>
 
       {/* 刺す側の順番 */}
       <ol className="flex flex-wrap items-center gap-1 text-[11px] sm:text-xs">

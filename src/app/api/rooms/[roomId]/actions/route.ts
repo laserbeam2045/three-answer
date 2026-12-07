@@ -11,8 +11,10 @@ import {
   MOJI_MIN_PLAYERS,
   mojiRateBuckets,
 } from "@/lib/moji/engine";
-import type { MojiQuestion } from "@/lib/types";
+import type { MojiQuestion, WikiStats } from "@/lib/types";
 import { wikiPool } from "@/lib/wiki/pool";
+import { takeWikiStatsPending } from "@/lib/wiki/engine";
+import { loadWikiStats, recordWikiStats } from "@/lib/wiki/stats";
 import { redact } from "@/lib/redact";
 import { getStore, RoomNotFoundError } from "@/lib/store";
 import { storeErrorResponse } from "../../storeError";
@@ -126,23 +128,36 @@ export async function POST(
       if (lengths.length > 0) mojiPool = await loadMojiPool(lengths, mojiRateBuckets(mojiRateMin, mojiRateMax));
     }
 
+    // 黒ひげWiki一発の開始・次の出題では、記事の難しさの見込みのために、これまでの出題の記録を読んでおく
+    let wikiStats: WikiStats | undefined;
+    if (current.mode === "wiki" && (action.type === "start" || action.type === "next") && !seen(current)) {
+      wikiStats = await loadWikiStats();
+    }
+    // 終わった回のうち、まだ記録に書いていないもの（書き込みが確定してから保存する）
+    let wikiPending: { id: number; value: number }[] = [];
+
     // AI 判定を待った場合は、その間にほかの人の操作が入っているかもしれないので読み直す
     const state = await store.mutate(
       roomId,
       (s) => {
+        wikiPending = [];
         // 同じ操作の送り直し（すでに反映済み）なら、何もせず今の状態を返す
         if (seen(s)) return false;
         // アクション適用前にも遅延遷移（期限切れ等）を評価する
         tick(s, presence, now, getSet);
         // 黒ひげWiki一発の記事の候補は、開始・次の出題のときだけ渡す
         const wiki = s.mode === "wiki" && (action.type === "start" || action.type === "next") ? wikiPool() : undefined;
-        applyAction(s, token, action, presence, now, getSet, allSets, getBomberSet, bomberHint, mojiPool, wiki);
+        // ロビーに戻ると結果が消えるので、操作の前にも取り出しておく
+        if (s.mode === "wiki") wikiPending.push(...takeWikiStatsPending(s));
+        applyAction(s, token, action, presence, now, getSet, allSets, getBomberSet, bomberHint, mojiPool, wiki, wikiStats);
         tick(s, presence, now, getSet);
+        if (s.mode === "wiki") wikiPending.push(...takeWikiStatsPending(s));
         if (actionId) s.recentActionIds = [...(s.recentActionIds ?? []), actionId].slice(-40);
         return true;
       },
       bomberHint ? undefined : current
     );
+    if (wikiPending.length > 0) await recordWikiStats(wikiPending);
     const redacted = redact(state, presence, token, now, getSet, allSets, false);
     const total = performance.now() - t0;
     // 重さの原因を調べられるよう、処理時間を返す（cold=1 は起動直後のインスタンス）

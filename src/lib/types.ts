@@ -119,7 +119,15 @@ export interface WikiArticle {
   aliases: string[];
   /** 閲覧数の上位に入った月の数（データ作成時の目安。ゲームでは使わない） */
   months?: number;
+  /** 人物の記事か（出題する記事の種類をそろえるのに使う） */
+  person?: boolean;
 }
+
+/**
+ * 記事ごとの、これまでの出題の記録（全ルーム共通。記事の難しさの見込みに使う）。
+ * n = 出題した回数, sum = 当てられるまでに公開された数の合計（当てられなかった回は、公開された数 + WIKI_MISSED_EXTRA）
+ */
+export type WikiStats = Record<number, { n: number; sum: number }>;
 
 export interface WikiReveal {
   /** 公開したリンクの番号（WikiArticle.links の位置） */
@@ -149,6 +157,9 @@ export interface WikiRoundState {
   step: "reveal" | "guess";
   revealed: WikiReveal[];
   guesses: WikiGuess[];
+  /** この記事が当てられるまでに公開される数の見込みと、全記事の平均（得点の補正に使う。無ければ補正なし） */
+  expected?: number;
+  baseline?: number;
 }
 
 export interface WikiResult {
@@ -167,6 +178,13 @@ export interface WikiResult {
   points: Record<string, number>;
   /** 刺す側それぞれが公開したリンクの数 */
   reveals: Record<string, number>;
+  /** 刺される側のはずれの数（パスは数えない） */
+  misses?: number;
+  /** 記事の難しさ（得点の補正に使ったもの） */
+  expected?: number;
+  baseline?: number;
+  /** 刺す側の、リンク1つあたりの得点 */
+  value?: number;
 }
 
 // ---------- ひと文字リーグ（1人1文字ずつ答える） ----------
@@ -358,6 +376,8 @@ export interface RoomState {
   wikiUsedIds?: number[];
   /** このルームでこれまでに出した記事の ID（出した順。まだ出していない記事を優先する） */
   wikiAskedIds?: number[];
+  /** wikiResults のうち、記事の難しさの記録（WikiStats）に書き込み済みの数 */
+  wikiStatsDone?: number;
 }
 
 // ---------- アクション ----------
@@ -521,6 +541,14 @@ export interface WikiJudgedView {
   tokens: WikiToken[];
   guesses: WikiGuess[];
   points: WikiPointsView[];
+  /** はずれの数と、それで引いた点 */
+  misses: number;
+  missPenalty: number;
+  /** この記事が当てられるまでに公開される数の見込みと、全記事の平均（小数1桁） */
+  expected: number;
+  baseline: number;
+  /** 刺す側の、リンク1つあたりの得点 */
+  revealValue: number;
 }
 
 export interface WikiView {
@@ -556,6 +584,11 @@ export interface WikiView {
     guesses: WikiGuess[];
     /** 最後に公開されたリンクの番号 */
     lastLink: number | null;
+    /** 記事の難しさ（得点の補正に使う） */
+    expected: number;
+    baseline: number;
+    /** 刺す側の、リンク1つあたりの得点 */
+    revealValue: number;
   } | null;
   /** judgingフェーズ中のみ */
   judged: WikiJudgedView | null;

@@ -21,8 +21,16 @@ import { MOJI_GAME_LENGTH, MOJI_MAX_PLAYERS, MOJI_MIN_PLAYERS, mojiDoneCount, mo
 import { readingChars } from "./moji/kana";
 import { publicIdOf } from "./publicId";
 import type { WikiArticle, WikiReveal, WikiResult, WikiToken, WikiView } from "./types";
-import { WIKI_MAX_PLAYERS, WIKI_MAX_REVEALS, WIKI_MIN_PLAYERS, wikiUrl } from "./wiki/constants";
-import { wikiRanking, wikiRemaining, wikiRemainingTurns, wikiTotalTurns } from "./wiki/engine";
+import {
+  WIKI_DEFAULT_ROUNDS,
+  WIKI_MAX_PLAYERS,
+  WIKI_MAX_REVEALS,
+  WIKI_MIN_PLAYERS,
+  WIKI_MISS_PENALTY,
+  wikiRevealValue,
+  wikiUrl,
+} from "./wiki/constants";
+import { wikiRanking, wikiRemaining, wikiRemainingTurns, wikiRoundDifficulty, wikiTotalTurns } from "./wiki/engine";
 import { wikiTokens } from "./wiki/text";
 
 /**
@@ -176,6 +184,16 @@ function wikiTokenView(article: WikiArticle, revealed: WikiReveal[], all: boolea
  * 黒ひげWiki一発の画面用の状態。出題中は、刺す側にだけ全文を返す。
  * 刺される側と観戦者には、公開されたリンク以外の文字も記事名も返さない
  */
+/** 記事の難しさ（小数1桁）と、刺す側のリンク1つあたりの得点 */
+function roundDifficultyView(r: { expected?: number; baseline?: number }) {
+  const d = wikiRoundDifficulty(r);
+  return {
+    expected: Math.round(d.expected * 10) / 10,
+    baseline: Math.round(d.baseline * 10) / 10,
+    revealValue: wikiRevealValue(d),
+  };
+}
+
 function wikiView(state: RoomState, presence: PresenceMap, token: string, now: number): WikiView {
   const nameOf = (t: string) => state.clients[t]?.name ?? "（退出した人）";
   const players = state.wikiPlayers ?? [];
@@ -210,6 +228,7 @@ function wikiView(state: RoomState, presence: PresenceMap, token: string, now: n
       tokens: wikiTokenView(article, r.revealed, seeAll, nameOf),
       guesses: r.guesses,
       lastLink: r.revealed[r.revealed.length - 1]?.link ?? null,
+      ...roundDifficultyView(r),
     };
   }
 
@@ -237,6 +256,9 @@ function wikiView(state: RoomState, presence: PresenceMap, token: string, now: n
         points: last.points[t] ?? 0,
         dobon: t === last.dobon,
       })),
+      misses: last.misses ?? 0,
+      missPenalty: (last.misses ?? 0) * WIKI_MISS_PENALTY,
+      ...roundDifficultyView(last),
     };
   }
 
@@ -252,7 +274,7 @@ function wikiView(state: RoomState, presence: PresenceMap, token: string, now: n
     isPlayer: players.includes(token),
     minPlayers: WIKI_MIN_PLAYERS,
     maxPlayers: WIKI_MAX_PLAYERS,
-    rounds: state.settings.wikiRounds ?? 1,
+    rounds: state.settings.wikiRounds ?? WIKI_DEFAULT_ROUNDS,
     totalTurns: wikiTotalTurns(state),
     remainingTurns: wikiRemainingTurns(state),
     maxReveals: WIKI_MAX_REVEALS,

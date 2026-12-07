@@ -1,21 +1,30 @@
 /**
  * 黒ひげWiki一発: Wikipedia の記事の冒頭を黒塗りにし、刺す側が順番にリンクを1つずつ公開していく。
  * 刺される側（1人）は、公開されたリンクだけを手がかりに、公開ごとに1回、記事名を答える（パスもできる）。
- * - 当てたら: 刺される側は 200 − 10 × 公開数（最低10点）。刺す側は自分が公開した数 × 10点。
+ * - 当てたら: 刺される側は 200 − 10 × 公開数 − 20 × はずれの数（最低10点）。刺す側は自分が公開した数 × 10点。
  *   ただし最後に公開した人（ドボン）はその半分
  * - 30個公開しても当てられなければ（公開できるリンクが尽きても）: 刺される側は0点、刺す側は全員、公開した数 × 10点
+ * - 記事の難しさで補正する（運の要素を減らすため）: 全ルームの記録から「この記事は何個目の公開で当てられるか」の見込みを出し、
+ *   刺される側は「見込みより何個早く当てたか」で、刺す側はリンク1つあたりの点（5〜20点）で補正する。
+ *   簡単すぎる・難しすぎる記事は出さず、1ゲームの中で人物とそれ以外の記事の割合をそろえる
  * - 参加者全員が、設定した回数ずつ刺される側になったらゲーム終了。合計点で順位を決める
  *   刺される側は、まだ刺される側になった回数がいちばん少ない人から、参加順に回す
  * - 途中参加: その回から刺す側に加わり、刺される側の番も設定した回数ぶん回ってくる（抜けて戻った人は、それまでの点と回数を引き継ぐ）
  * - 途中離脱: 抜けた人の残りの番は飛ばす。刺される側が抜けたら、その回は中止（得点なし。その人の回数にも数えない）
  */
-import type { PresenceMap, RoomState, TimerState, WikiArticle, WikiResult } from "../types";
+import type { PresenceMap, RoomState, TimerState, WikiArticle, WikiResult, WikiStats } from "../types";
 import { isActive } from "../types";
 import { EngineError } from "../errors";
 import { isExpired } from "../time";
 import {
   WIKI_ASKED_LIMIT,
+  WIKI_BASE_EXPECTED,
   WIKI_DEFAULT_ROUNDS,
+  WIKI_EASY_LIMIT,
+  WIKI_HARD_LIMIT,
+  WIKI_MISSED_EXTRA,
+  WIKI_PRIOR_WEIGHT,
+  WIKI_STATS_MIN_N,
   WIKI_FIRST_REVEAL_SECONDS,
   WIKI_GONE_MS,
   WIKI_GUESS_SECONDS,
@@ -23,6 +32,7 @@ import {
   WIKI_MAX_REVEALS,
   WIKI_MIN_PLAYERS,
   wikiRevealerPoints,
+  wikiRevealValue,
   WIKI_REVEAL_SECONDS,
   WIKI_ROUNDS_OPTIONS,
   wikiGuesserPoints,
@@ -52,11 +62,67 @@ function stepTimer(seconds: number, now: number): TimerState {
   return { totalMs: seconds * 1000, revealMs: 0, elapsedBeforeResumeMs: 0, resumedAt: now, paused: false };
 }
 
-/** このゲームでまだ出していない記事を1つ選ぶ。このルームで一度も出していない記事を優先する */
-function pickArticle(state: RoomState, pool: WikiPool, random: () => number): WikiArticle {
+/** 記事の種類（人物／それ以外）。種類ごとに難しさの傾向が違うので、見込みの寄せ先と、出す割合をそろえるのに使う */
+const kindOf = (a: WikiArticle): "person" | "other" => (a.person ? "person" : "other");
+
+/**
+ * これまでの記録から、記事ごとの難しさ（当てられるまでに公開される数）の見込みを出す。
+ * 記録の少ない記事は、同じ種類の記事の平均に寄せる（記録が無ければ、その平均そのもの）
+ */
+export function wikiDifficultyModel(pool: WikiPool, stats: WikiStats | undefined) {
+  const byId = new Map(pool.map((a) => [a.id, a]));
+  let n = 0;
+  let sum = 0;
+  const kind = { person: { n: 0, sum: 0 }, other: { n: 0, sum: 0 } };
+  for (const [id, st] of Object.entries(stats ?? {})) {
+    const a = byId.get(Number(id));
+    if (!a || !(st.n > 0)) continue;
+    n += st.n;
+    sum += st.sum;
+    kind[kindOf(a)].n += st.n;
+    kind[kindOf(a)].sum += st.sum;
+  }
+  const w = WIKI_PRIOR_WEIGHT;
+  const baseline = (w * WIKI_BASE_EXPECTED + sum) / (w + n);
+  const kindBase = {
+    person: (w * baseline + kind.person.sum) / (w + kind.person.n),
+    other: (w * baseline + kind.other.sum) / (w + kind.other.n),
+  };
+  return {
+    baseline,
+    /** 記録の数（出す記事を難しさで絞るかどうかの判断に使う） */
+    count: (a: WikiArticle) => stats?.[a.id]?.n ?? 0,
+    expected: (a: WikiArticle) => {
+      const st = stats?.[a.id];
+      return (w * kindBase[kindOf(a)] + (st?.sum ?? 0)) / (w + (st?.n ?? 0));
+    },
+  };
+}
+type DifficultyModel = ReturnType<typeof wikiDifficultyModel>;
+
+/**
+ * このゲームでまだ出していない記事を1つ選ぶ。
+ * - 記録が十分にあって、簡単すぎる・難しすぎると分かった記事は出さない
+ * - このゲームで出した記事の、人物とそれ以外の割合が、候補全体の割合に近づくように種類を選ぶ
+ * - このルームで一度も出していない記事を優先する
+ */
+function pickArticle(state: RoomState, pool: WikiPool, model: DifficultyModel, random: () => number): WikiArticle {
   const used = new Set(state.wikiUsedIds);
-  const cands = pool.filter((a) => !used.has(a.id) && a.links.length > 0);
+  let cands = pool.filter((a) => !used.has(a.id) && a.links.length > 0);
   if (cands.length === 0) throw new EngineError("出題できる記事がもうありません");
+  const fair = cands.filter((a) => {
+    if (model.count(a) < WIKI_STATS_MIN_N) return true;
+    const e = model.expected(a);
+    return e >= WIKI_EASY_LIMIT && e <= WIKI_HARD_LIMIT;
+  });
+  if (fair.length > 0) cands = fair;
+  const personShare = pool.filter((a) => a.person).length / pool.length;
+  const byId = new Map(pool.map((a) => [a.id, a]));
+  const usedArticles = state.wikiUsedIds!.map((id) => byId.get(id)).filter((a): a is WikiArticle => !!a);
+  const usedPerson = usedArticles.filter((a) => a.person).length;
+  const want = (usedPerson + 0.5) / (usedArticles.length + 1) < personShare ? "person" : "other";
+  const ofKind = cands.filter((a) => kindOf(a) === want);
+  if (ofKind.length > 0) cands = ofKind;
   const askedAt = new Map(state.wikiAskedIds!.map((id, i) => [id, i]));
   const fresh = cands.filter((a) => !askedAt.has(a.id));
   if (fresh.length > 0) return fresh[Math.floor(random() * fresh.length)];
@@ -98,7 +164,7 @@ export function wikiTotalTurns(state: RoomState): number {
 }
 
 /** 次の出題を始める。刺される側になる人が残っていなければ false */
-function startRound(state: RoomState, pool: WikiPool, now: number, random: () => number): boolean {
+function startRound(state: RoomState, pool: WikiPool, stats: WikiStats | undefined, now: number, random: () => number): boolean {
   const players = state.wikiPlayers!;
   if (players.length < WIKI_MIN_PLAYERS) return false;
   const guesser = nextGuesser(state);
@@ -106,11 +172,22 @@ function startRound(state: RoomState, pool: WikiPool, now: number, random: () =>
   // 刺す側は、刺される側の次の人から参加順に
   const at = players.indexOf(guesser);
   const revealers = [...players.slice(at + 1), ...players.slice(0, at)];
-  const article = pickArticle(state, pool, random);
+  const model = wikiDifficultyModel(pool, stats);
+  const article = pickArticle(state, pool, model, random);
   state.wikiUsedIds = [...state.wikiUsedIds!, article.id];
   state.wikiAskedIds = [...state.wikiAskedIds!.filter((id) => id !== article.id), article.id].slice(-WIKI_ASKED_LIMIT);
   state.wikiArticle = article;
-  state.wikiRound = { guesser, revealers, turn: 0, step: "reveal", revealed: [], guesses: [] };
+  state.wikiRound = {
+    guesser,
+    revealers,
+    turn: 0,
+    step: "reveal",
+    revealed: [],
+    guesses: [],
+    // 画面に出す値（小数1桁）と同じ値で点を計算するよう、ここで丸めておく
+    expected: Math.round(model.expected(article) * 10) / 10,
+    baseline: Math.round(model.baseline * 10) / 10,
+  };
   state.phase = "question";
   state.timer = stepTimer(WIKI_FIRST_REVEAL_SECONDS, now);
   state.pausedRoles = [];
@@ -125,6 +202,26 @@ export function wikiRemaining(state: RoomState): number {
   return Math.min(a.links.length, WIKI_MAX_REVEALS) - r.revealed.length;
 }
 
+/** この回の記事の難しさ（記録の無かったころの回は、補正なし） */
+export function wikiRoundDifficulty(r: { expected?: number; baseline?: number }) {
+  return { expected: r.expected ?? WIKI_BASE_EXPECTED, baseline: r.baseline ?? WIKI_BASE_EXPECTED };
+}
+
+/**
+ * まだ記録（WikiStats）に書いていない回を取り出し、書き込み済みにする。サーバーが取り出した分を保存する。
+ * 中止した回は記録しない。当てられなかった回は、公開された数 + WIKI_MISSED_EXTRA として記録する
+ */
+export function takeWikiStatsPending(state: RoomState): { id: number; value: number }[] {
+  const results = state.wikiResults ?? [];
+  const from = state.wikiStatsDone ?? 0;
+  state.wikiStatsDone = results.length;
+  if (from >= results.length) return [];
+  return results
+    .slice(from)
+    .filter((r) => r.status !== "cancelled")
+    .map((r) => ({ id: r.articleId, value: r.status === "correct" ? r.revealedCount : r.revealedCount + WIKI_MISSED_EXTRA }));
+}
+
 function finishRound(state: RoomState, status: WikiResult["status"]): void {
   const a = state.wikiArticle;
   const r = state.wikiRound;
@@ -133,10 +230,13 @@ function finishRound(state: RoomState, status: WikiResult["status"]): void {
   for (const t of r.revealers) reveals[t] = 0;
   for (const x of r.revealed) reveals[x.by] = (reveals[x.by] ?? 0) + 1;
   const dobon = status === "correct" ? (r.revealed[r.revealed.length - 1]?.by ?? null) : null;
+  const misses = r.guesses.filter((g) => !g.correct && !g.pass).length;
+  const d = wikiRoundDifficulty(r);
+  const value = wikiRevealValue(d);
   const points: Record<string, number> = {};
   if (status !== "cancelled") {
-    points[r.guesser] = status === "correct" ? wikiGuesserPoints(r.revealed.length) : 0;
-    for (const [t, n] of Object.entries(reveals)) points[t] = wikiRevealerPoints(n, t === dobon);
+    points[r.guesser] = status === "correct" ? wikiGuesserPoints(r.revealed.length, misses, d) : 0;
+    for (const [t, n] of Object.entries(reveals)) points[t] = wikiRevealerPoints(n, t === dobon, value);
   }
   const scores = { ...state.wikiScores! };
   for (const [t, p] of Object.entries(points)) scores[t] = (scores[t] ?? 0) + p;
@@ -154,6 +254,10 @@ function finishRound(state: RoomState, status: WikiResult["status"]): void {
       dobon,
       points,
       reveals,
+      misses,
+      expected: d.expected,
+      baseline: d.baseline,
+      value,
     },
   ];
   state.phase = "judging";
@@ -200,6 +304,7 @@ function resetToLobby(state: RoomState): void {
   state.wikiArticle = null;
   state.wikiRound = null;
   state.wikiResults = [];
+  state.wikiStatsDone = 0;
   state.wikiScores = {};
   state.wikiUsedIds = [];
 }
@@ -291,6 +396,7 @@ export function wikiStart(
   presence: PresenceMap,
   now: number,
   pool: WikiPool | undefined,
+  stats?: WikiStats,
   random: () => number = Math.random
 ): void {
   if (state.phase !== "lobby") throw new EngineError("すでに開始しています");
@@ -305,9 +411,10 @@ export function wikiStart(
   state.wikiTurns = {};
   state.wikiScores = Object.fromEntries(players.map((t) => [t, 0]));
   state.wikiResults = [];
+  state.wikiStatsDone = 0;
   state.wikiUsedIds = [];
   state.qIndex = 0;
-  if (!startRound(state, pool, now, random)) resetToLobby(state);
+  if (!startRound(state, pool, stats, now, random)) resetToLobby(state);
 }
 
 export function wikiNext(
@@ -315,6 +422,7 @@ export function wikiNext(
   token: string,
   now: number,
   pool: WikiPool | undefined,
+  stats?: WikiStats,
   random: () => number = Math.random
 ): void {
   if (state.phase !== "judging") throw new EngineError("答え合わせの画面ではありません");
@@ -325,7 +433,7 @@ export function wikiNext(
   }
   if (!pool || pool.length === 0) throw new EngineError("記事を読み込めませんでした。もう一度お試しください");
   state.qIndex += 1;
-  if (!startRound(state, pool, now, random)) finishGame(state, now);
+  if (!startRound(state, pool, stats, now, random)) finishGame(state, now);
 }
 
 export function wikiBackToLobby(state: RoomState, token: string): void {

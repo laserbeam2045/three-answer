@@ -114,12 +114,33 @@ export default function WikiJudgingView({ room }: { room: UseRoomResult }) {
                   {p.name}
                   {p.isYou && <span className="text-gold font-normal">（あなた）</span>}
                 </span>
-                {p.role === "revealer" && <span className="text-xs text-muted shrink-0">公開 {p.reveals}個</span>}
+                {p.role === "revealer" && (
+                  <span className="text-xs text-muted shrink-0 tabular-nums">
+                    公開 {p.reveals}個 × {judged.revealValue}点
+                  </span>
+                )}
                 {p.dobon && <span className="text-xs text-crimson font-bold shrink-0">ドボン</span>}
                 <span className="ml-auto shrink-0 font-display font-extrabold text-gold-2 tabular-nums">+{p.points}</span>
               </li>
             ))}
           </ul>
+          {/* 点の内訳: 記事の難しさの補正と、はずれの減点 */}
+          <p className="mt-2 text-[11px] sm:text-xs text-muted text-center leading-relaxed">
+            {judged.expected !== judged.baseline ? (
+              <>
+                この記事は平均{judged.expected}個目で正解（全体の平均{judged.baseline}個目）。
+                {judged.expected > judged.baseline ? "難しい記事なので、刺される側の点を上乗せ" : "簡単な記事なので、刺される側の点を割り引き"}
+                しています。
+              </>
+            ) : (
+              <>この記事はまだ記録が少ないので、難しさの補正はありません。</>
+            )}
+            {correct && judged.misses > 0 && (
+              <span className="block text-crimson">
+                はずれ{judged.misses}回で −{judged.missPenalty}点
+              </span>
+            )}
+          </p>
         </section>
       )}
 

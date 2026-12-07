@@ -3,10 +3,18 @@ import { applyAction, createRoom, tick } from "@/lib/engine";
 import { redact } from "@/lib/redact";
 import { publicIdOf } from "@/lib/publicId";
 import { allSets, getSet } from "@/lib/sets";
-import { WIKI_GUESS_SECONDS, WIKI_MAX_REVEALS, wikiGuesserPoints, wikiRevealerPoints } from "@/lib/wiki/constants";
+import {
+  WIKI_GUESS_SECONDS,
+  WIKI_MAX_REVEALS,
+  WIKI_MISSED_EXTRA,
+  wikiGuesserPoints,
+  wikiRevealerPoints,
+  wikiRevealValue,
+} from "@/lib/wiki/constants";
 import { isWikiCorrect, wikiTokens } from "@/lib/wiki/text";
-import { wikiTotalTurns } from "@/lib/wiki/engine";
-import type { PresenceMap, WikiArticle } from "@/lib/types";
+import { takeWikiStatsPending, wikiDifficultyModel, wikiTotalTurns } from "@/lib/wiki/engine";
+import { parseWikiStats } from "@/lib/wiki/stats";
+import type { PresenceMap, WikiArticle, WikiStats } from "@/lib/types";
 
 const HOST = "host-token-1";
 
@@ -196,6 +204,7 @@ describe("黒ひげWiki一発", () => {
 
   it("全員が設定した回数ずつ刺される側になったら結果。順位は合計点の高い順", () => {
     const { s, run } = room(["p1", "p2"]);
+    run(HOST, { type: "setWikiRounds", rounds: 1 }, 0);
     run(HOST, { type: "start" }, 0);
     let now = 1;
     for (let k = 0; k < 2; k++) {
@@ -280,5 +289,156 @@ describe("黒ひげWiki一発", () => {
     tick(s, { ...presenceFor([HOST, "p1", "p2"], now), p3: { lastSeen: 0, visible: true } }, now, getSet);
     expect(s.wikiPlayers).toEqual(["p1", "p2"]);
     expect(s.wikiRound!.revealers).toEqual(["p2"]);
+  });
+});
+
+describe("黒ひげWiki一発: 運の要素を減らす補正", () => {
+  /** 記録（stats）を渡して遊ぶルーム */
+  function roomWithStats(players: string[], articles: WikiArticle[], stats: WikiStats) {
+    const s = createRoom("rm", HOST, "ホスト", 0);
+    const all = [HOST, ...players];
+    const run = (token: string, action: Parameters<typeof applyAction>[2], now: number) =>
+      applyAction(s, token, action, presenceFor(all, now), now, getSet, allSets, undefined, undefined, undefined, articles, stats);
+    run(HOST, { type: "setMode", mode: "wiki" }, 0);
+    for (const p of players) {
+      s.clients[p] = { name: p.toUpperCase() };
+      run(p, { type: "wikiJoin" }, 0);
+    }
+    return { s, run };
+  }
+
+  it("刺される側になる回数の初期値は2回", () => {
+    const { s } = room(["p1", "p2"]);
+    expect(s.settings.wikiRounds).toBe(2);
+  });
+
+  it("はずれ1回ごとに、当てたときの点から20点引く（パスは引かない）", () => {
+    const { s, run } = room(["p1", "p2"], [TOKYO_TOWER]);
+    run(HOST, { type: "start" }, 0);
+    run("p2", { type: "wikiReveal", link: 0 }, 1);
+    run("p1", { type: "wikiGuess", text: "スカイツリー" }, 2);
+    run("p2", { type: "wikiReveal", link: 1 }, 3);
+    run("p1", { type: "wikiPass" }, 4);
+    run("p2", { type: "wikiReveal", link: 2 }, 5);
+    run("p1", { type: "wikiGuess", text: "通天閣" }, 6);
+    run("p2", { type: "wikiReveal", link: 3 }, 7);
+    run("p1", { type: "wikiGuess", text: "東京タワー" }, 8);
+    const r = s.wikiResults!.at(-1)!;
+    expect(r.misses).toBe(2);
+    // 4個目で正解: 200 − 40 = 160。はずれ2回で −40
+    expect(r.points.p1).toBe(120);
+    expect(wikiGuesserPoints(4, 2)).toBe(120);
+  });
+
+  it("難しさの補正: 平均より早く当てるほど高く、刺す側の1個あたりの点は難しいほど低い", () => {
+    // 平均20個目で当てられる難しい記事を5個目で当てた → 200 − 10 × (5 − 8) = 230
+    expect(wikiGuesserPoints(5, 0, { expected: 20, baseline: 12 })).toBe(230);
+    // 平均4個目の簡単な記事を5個目で当てた → 200 − 10 × (5 + 8) = 70
+    expect(wikiGuesserPoints(5, 0, { expected: 4, baseline: 12 })).toBe(70);
+    // 上限300点・下限10点
+    expect(wikiGuesserPoints(1, 0, { expected: 30, baseline: 5 })).toBe(300);
+    expect(wikiGuesserPoints(30, 3, { expected: 4, baseline: 12 })).toBe(10);
+    // 記録が無いときは補正なし
+    expect(wikiGuesserPoints(3)).toBe(170);
+    expect(wikiRevealValue()).toBe(10);
+    expect(wikiRevealValue({ expected: 20, baseline: 12 })).toBe(6);
+    expect(wikiRevealValue({ expected: 4, baseline: 12 })).toBe(20);
+    expect(wikiRevealValue({ expected: 60, baseline: 12 })).toBe(5);
+  });
+
+  it("記録の少ない記事は、同じ種類の記事の平均に寄せて見込みを出す", () => {
+    const person = { ...NOBUNAGA, person: true };
+    const model = wikiDifficultyModel([TOKYO_TOWER, person, ONE_PIECE], {
+      [TOKYO_TOWER.id]: { n: 7, sum: 140 }, // 平均20個目
+    });
+    // 全体の平均: (3 × 12 + 140) / (3 + 7) = 17.6
+    expect(model.baseline).toBeCloseTo(17.6);
+    // 東京タワーは記録が多いので、ほぼ自分の平均（20）に近い
+    expect(model.expected(TOKYO_TOWER)).toBeGreaterThan(19);
+    // 記録の無い記事は、同じ種類（人物以外）の平均に寄る。人物の記事は全体の平均
+    expect(model.expected(ONE_PIECE)).toBeCloseTo((3 * 17.6 + 140) / 10);
+    expect(model.expected(person)).toBeCloseTo(17.6);
+  });
+
+  it("出題のときに難しさを決めておき、その回の点に使う", () => {
+    const { s, run } = roomWithStats(["p1", "p2"], [TOKYO_TOWER], { [TOKYO_TOWER.id]: { n: 7, sum: 140 } });
+    run(HOST, { type: "start" }, 0);
+    const round = s.wikiRound!;
+    expect(round.expected).toBeGreaterThan(round.baseline!);
+    run("p2", { type: "wikiReveal", link: 0 }, 1);
+    run("p1", { type: "wikiPass" }, 2);
+    run("p2", { type: "wikiReveal", link: 1 }, 3);
+    run("p1", { type: "wikiGuess", text: "東京タワー" }, 4);
+    const r = s.wikiResults!.at(-1)!;
+    const d = { expected: round.expected!, baseline: round.baseline! };
+    expect(r.points.p1).toBe(wikiGuesserPoints(2, 0, d));
+    expect(r.points.p1).toBeGreaterThan(wikiGuesserPoints(2));
+    // 刺す側の p2 はドボン: 2個 × 1個あたりの点 の半分
+    expect(r.points.p2).toBe(Math.floor((2 * wikiRevealValue(d)) / 2));
+    // 画面に出す値と、点の計算に使った値が同じ
+    const v = redact(s, presenceFor([HOST, "p1", "p2"], 5), "p1", 5, getSet, allSets, false);
+    expect(v.wiki.judged!.expected).toBe(round.expected);
+    expect(v.wiki.judged!.revealValue).toBe(wikiRevealValue(d));
+  });
+
+  it("記録が十分にあって簡単すぎる・難しすぎる記事は出さない", () => {
+    for (let k = 0; k < 10; k++) {
+      const { s, run } = roomWithStats(["p1", "p2"], [TOKYO_TOWER, NOBUNAGA, ONE_PIECE], {
+        [TOKYO_TOWER.id]: { n: 20, sum: 20 }, // 平均1個目（簡単すぎる）
+        [ONE_PIECE.id]: { n: 20, sum: 20 * 35 }, // 当てられないことがほとんど（難しすぎる）
+      });
+      run(HOST, { type: "start" }, 0);
+      expect(s.wikiArticle!.id).toBe(NOBUNAGA.id);
+    }
+  });
+
+  it("1ゲームの中で、人物とそれ以外の記事が偏らないように選ぶ", () => {
+    const people = [1, 2, 3, 4].map((i) => ({ ...NOBUNAGA, id: 100 + i, person: true }));
+    const others = [1, 2, 3, 4].map((i) => ({ ...TOKYO_TOWER, id: 200 + i }));
+    const { s, run } = room(["p1", "p2"], [...people, ...others]);
+    run(HOST, { type: "start" }, 0);
+    let now = 1;
+    for (let k = 0; k < 3; k++) {
+      const r = s.wikiRound!;
+      run(r.revealers[0], { type: "wikiReveal", link: 0 }, now++);
+      run(r.guesser, { type: "wikiGuess", text: s.wikiArticle!.title }, now++);
+      run(HOST, { type: "next" }, now++);
+    }
+    const kinds = s.wikiUsedIds!.map((id) => (id < 200 ? "person" : "other"));
+    expect(kinds).toHaveLength(4);
+    expect(kinds.filter((k) => k === "person")).toHaveLength(2);
+  });
+
+  it("終わった回を、記事の難しさの記録として1回だけ取り出す（中止は除く。当てられなかった回は +5）", () => {
+    const { s, run } = room(["p1", "p2"], [TOKYO_TOWER]);
+    run(HOST, { type: "start" }, 0);
+    expect(takeWikiStatsPending(s)).toEqual([]);
+    run("p2", { type: "wikiReveal", link: 0 }, 1);
+    run("p1", { type: "wikiPass" }, 2);
+    run("p2", { type: "wikiReveal", link: 1 }, 3);
+    run("p1", { type: "wikiGuess", text: "東京タワー" }, 4);
+    expect(takeWikiStatsPending(s)).toEqual([{ id: TOKYO_TOWER.id, value: 2 }]);
+    expect(takeWikiStatsPending(s)).toEqual([]);
+    // 当てられなかった回（リンクが尽きた）
+    const b = room(["p1", "p2"], [ARASHI]);
+    b.run(HOST, { type: "start" }, 0);
+    b.run("p2", { type: "wikiReveal", link: 0 }, 1);
+    b.run("p1", { type: "wikiPass" }, 2);
+    b.run("p2", { type: "wikiReveal", link: 1 }, 3);
+    b.run("p1", { type: "wikiPass" }, 4);
+    expect(b.s.wikiResults!.at(-1)!.status).toBe("missed");
+    expect(takeWikiStatsPending(b.s)).toEqual([{ id: ARASHI.id, value: 2 + WIKI_MISSED_EXTRA }]);
+    // ロビーに戻ったら数え直す
+    b.run(HOST, { type: "backToLobby" }, 5);
+    expect(b.s.wikiStatsDone).toBe(0);
+    expect(takeWikiStatsPending(b.s)).toEqual([]);
+  });
+
+  it("保存した記録（Redis のハッシュ）を読む", () => {
+    expect(parseWikiStats({ "n:12": "3", "s:12": 40, "n:7": 1, "s:7": "9", other: 5 })).toEqual({
+      12: { n: 3, sum: 40 },
+      7: { n: 1, sum: 9 },
+    });
+    expect(parseWikiStats(null)).toEqual({});
   });
 });
