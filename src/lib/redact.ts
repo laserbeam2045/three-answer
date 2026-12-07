@@ -20,6 +20,10 @@ import type { MojiResult, MojiRevealed, MojiView } from "./types";
 import { MOJI_GAME_LENGTH, MOJI_MAX_PLAYERS, MOJI_MIN_PLAYERS, mojiDoneCount, mojiScore } from "./moji/engine";
 import { readingChars } from "./moji/kana";
 import { publicIdOf } from "./publicId";
+import type { WikiArticle, WikiReveal, WikiResult, WikiToken, WikiView } from "./types";
+import { WIKI_MAX_PLAYERS, WIKI_MAX_REVEALS, WIKI_MIN_PLAYERS, wikiUrl } from "./wiki/constants";
+import { wikiRanking, wikiRemaining, wikiRemainingTurns, wikiTotalTurns } from "./wiki/engine";
+import { wikiTokens } from "./wiki/text";
 
 /**
  * 判定・結果画面で見せる正解の数の上限。ひみつ道具（3,000個以上）のように答えが多い問題で
@@ -54,6 +58,7 @@ export function redact(
   const myRole = roleOf(state, token);
   const isBomber = state.mode === "bomber";
   const isMoji = state.mode === "moji";
+  const isWiki = state.mode === "wiki";
   // set はスリーアンサーのセット。ファイブボンバー中は undefined になり、手札などは返らない
   const set = state.setId && state.mode === "three" ? getSet(state.setId) : undefined;
   const bomberSet = state.setId && isBomber ? getBomberSet(state.setId) : undefined;
@@ -72,7 +77,13 @@ export function redact(
 
   // ファイブボンバーでは参加者、スリーアンサーでは着席者以外が観戦者
   const seatTokens = new Set<string | undefined>(
-    isBomber ? state.bomberPlayers : isMoji ? (state.mojiPlayers ?? []) : Object.values(state.seats)
+    isBomber
+      ? state.bomberPlayers
+      : isMoji
+        ? (state.mojiPlayers ?? [])
+        : isWiki
+          ? (state.wikiPlayers ?? [])
+          : Object.values(state.seats)
   );
   const spectators = Object.entries(state.clients)
     .filter(([t]) => !seatTokens.has(t))
@@ -138,9 +149,131 @@ export function redact(
     score: isResults && !isBomber ? state.results.filter((r) => r.correct).length : null,
     settings: state.settings,
     mode: state.mode,
-    questionCount: isMoji ? MOJI_GAME_LENGTH : ((isBomber ? bomberSet?.questions.length : set?.questions.length) ?? (isBomber ? 10 : 20)),
+    questionCount: isWiki ? wikiTotalTurns(state) : isMoji ? MOJI_GAME_LENGTH : ((isBomber ? bomberSet?.questions.length : set?.questions.length) ?? (isBomber ? 10 : 20)),
     bomber: bomberView(state, presence, token, now, bomberSet, allBomberSets),
     moji: mojiView(state, presence, token, now),
+    wiki: wikiView(state, presence, token, now),
+  };
+}
+
+/**
+ * 記事の文章を見せる形にする。all = 全文を見せる（刺す側・答え合わせ）。
+ * そうでなければ、公開されたリンクの文字だけを送り、ほかは長さだけにする
+ */
+function wikiTokenView(article: WikiArticle, revealed: WikiReveal[], all: boolean, nameOf: (t: string) => string): WikiToken[] {
+  const opened = new Map(revealed.map((r, i) => [r.link, { by: nameOf(r.by), order: i + 1 }]));
+  return wikiTokens(article).map((tk): WikiToken => {
+    const n = [...tk.t].length;
+    if (tk.k === "p") return tk;
+    if (tk.k === "m") return all ? { k: "m", n, t: tk.t } : { k: "m", n };
+    const o = opened.get(tk.i);
+    if (o) return { k: "l", i: tk.i, n, t: tk.t, by: o.by, order: o.order };
+    return all ? { k: "l", i: tk.i, n, t: tk.t } : { k: "l", i: tk.i, n };
+  });
+}
+
+/**
+ * 黒ひげWiki一発の画面用の状態。出題中は、刺す側にだけ全文を返す。
+ * 刺される側と観戦者には、公開されたリンク以外の文字も記事名も返さない
+ */
+function wikiView(state: RoomState, presence: PresenceMap, token: string, now: number): WikiView {
+  const nameOf = (t: string) => state.clients[t]?.name ?? "（退出した人）";
+  const players = state.wikiPlayers ?? [];
+  const scores = state.wikiScores ?? {};
+  const article = state.wikiArticle ?? null;
+  const r = state.wikiRound ?? null;
+  const results = state.wikiResults ?? [];
+
+  let round: WikiView["round"] = null;
+  if (state.phase === "question" && article && r) {
+    const seeAll = r.revealers.includes(token);
+    const counts = new Map<string, number>();
+    for (const x of r.revealed) counts.set(x.by, (counts.get(x.by) ?? 0) + 1);
+    const actor = r.step === "reveal" ? r.revealers[r.turn] : r.guesser;
+    const ordered = [...r.revealers.slice(r.turn), ...r.revealers.slice(0, r.turn)];
+    round = {
+      guesserId: publicIdOf(r.guesser),
+      guesserName: nameOf(r.guesser),
+      isGuesser: r.guesser === token,
+      seeAll,
+      step: r.step,
+      actorName: nameOf(actor),
+      isYourTurn: actor === token,
+      revealers: ordered.map((t) => ({
+        name: nameOf(t),
+        isYou: t === token,
+        reveals: counts.get(t) ?? 0,
+        current: r.step === "reveal" && t === actor,
+      })),
+      revealedCount: r.revealed.length,
+      remaining: wikiRemaining(state),
+      tokens: wikiTokenView(article, r.revealed, seeAll, nameOf),
+      guesses: r.guesses,
+      lastLink: r.revealed[r.revealed.length - 1]?.link ?? null,
+    };
+  }
+
+  const last: WikiResult | undefined = results[results.length - 1];
+  let judged: WikiView["judged"] = null;
+  if (state.phase === "judging" && article && r && last && last.qIndex === state.qIndex) {
+    const roles = [r.guesser, ...Object.keys(last.reveals).filter((t) => t !== r.guesser)];
+    judged = {
+      qIndex: last.qIndex,
+      title: article.title,
+      url: wikiUrl(article.title),
+      status: last.status,
+      guesserName: nameOf(last.guesser),
+      guesserIsYou: last.guesser === token,
+      dobonName: last.dobon ? nameOf(last.dobon) : null,
+      dobonIsYou: !!last.dobon && last.dobon === token,
+      revealedCount: last.revealedCount,
+      tokens: wikiTokenView(article, r.revealed, true, nameOf),
+      guesses: r.guesses,
+      points: roles.map((t) => ({
+        name: nameOf(t),
+        isYou: t === token,
+        role: t === r.guesser ? "guesser" : "revealer",
+        reveals: last.reveals[t] ?? 0,
+        points: last.points[t] ?? 0,
+        dobon: t === last.dobon,
+      })),
+    };
+  }
+
+  const isResults = state.phase === "results";
+  return {
+    players: players.map((t) => ({
+      id: publicIdOf(t),
+      name: nameOf(t),
+      active: isActive(presence[t], now),
+      isYou: t === token,
+      score: scores[t] ?? 0,
+    })),
+    isPlayer: players.includes(token),
+    minPlayers: WIKI_MIN_PLAYERS,
+    maxPlayers: WIKI_MAX_PLAYERS,
+    rounds: state.settings.wikiRounds ?? 1,
+    totalTurns: wikiTotalTurns(state),
+    remainingTurns: wikiRemainingTurns(state),
+    maxReveals: WIKI_MAX_REVEALS,
+    round,
+    judged,
+    ranking: isResults
+      ? wikiRanking(state).map((x) => ({ name: nameOf(x.token), isYou: x.token === token, score: x.score, rank: x.rank }))
+      : null,
+    history: isResults
+      ? results.map((x) => ({
+          qIndex: x.qIndex,
+          title: x.title,
+          url: wikiUrl(x.title),
+          status: x.status,
+          guesserName: nameOf(x.guesser),
+          guesserIsYou: x.guesser === token,
+          dobonName: x.dobon ? nameOf(x.dobon) : null,
+          revealedCount: x.revealedCount,
+          myPoints: token in x.points ? x.points[token] : null,
+        }))
+      : null,
   };
 }
 

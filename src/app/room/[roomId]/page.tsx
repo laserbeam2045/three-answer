@@ -15,6 +15,9 @@ import BomberResultsView from "@/components/bomber/BomberResultsView";
 import MojiQuestionView from "@/components/moji/MojiQuestionView";
 import MojiJudgingView from "@/components/moji/MojiJudgingView";
 import MojiResultsView from "@/components/moji/MojiResultsView";
+import WikiQuestionView from "@/components/wiki/WikiQuestionView";
+import WikiJudgingView from "@/components/wiki/WikiJudgingView";
+import WikiResultsView from "@/components/wiki/WikiResultsView";
 
 export default function RoomPage({ params }: { params: Promise<{ roomId: string }> }) {
   const { roomId } = use(params);
@@ -56,6 +59,12 @@ export default function RoomPage({ params }: { params: Promise<{ roomId: string 
             {state.phase === "question" && <BomberQuestionView room={room} />}
             {state.phase === "judging" && <BomberJudgingView room={room} />}
             {state.phase === "results" && <BomberResultsView room={room} />}
+          </>
+        ) : state.mode === "wiki" ? (
+          <>
+            {state.phase === "question" && <WikiQuestionView room={room} />}
+            {state.phase === "judging" && <WikiJudgingView room={room} />}
+            {state.phase === "results" && <WikiResultsView room={room} />}
           </>
         ) : state.mode === "moji" ? (
           <>

@@ -1,5 +1,6 @@
 "use client";
 
+import { wikiWinnerText } from "@/lib/wiki/constants";
 import { useState } from "react";
 import BomberAnswerList from "@/components/bomber/BomberAnswerList";
 import BomberMissList from "@/components/bomber/BomberMissList";
@@ -38,7 +39,7 @@ export default function BomberResultsView({ room }: { room: UseRoomResult }) {
   const myBooms = history.filter((h) => h.heldByYou).length;
   const showMine = history.length > 0 && (isPlayer || mySlots + myMisses + myBooms > 0);
   const titleOf = (setId: string) =>
-    setId === "moji" ? "ひと文字リーグ" : [...state.setMeta, ...state.bomber.setMeta].find((m) => m.id === setId)?.title ?? setId;
+    setId === "moji" ? "ひと文字リーグ" : setId === "wiki" ? "黒ひげWiki一発" : [...state.setMeta, ...state.bomber.setMeta].find((m) => m.id === setId)?.title ?? setId;
 
   const onBack = async () => {
     if (busy || !canBack) return;
@@ -169,11 +170,15 @@ export default function BomberResultsView({ room }: { room: UseRoomResult }) {
               >
                 <span className="text-muted text-xs w-12 shrink-0">{i + 1}戦目</span>
                 <span className="font-bold truncate min-w-0">{titleOf(r.setId)}</span>
+                {r.mode === "wiki" ? (
+                  <span className="ml-auto shrink-0 font-bold text-gold text-sm truncate max-w-[55%]">{wikiWinnerText(r)}</span>
+                ) : (
                 <span className="ml-auto shrink-0 font-black text-gold">
                   {r.score}
                   {r.mode !== "three" && "点"}
                   <span className="text-muted font-normal text-xs"> / {r.total}</span>
                 </span>
+                )}
               </div>
             ))}
           </div>

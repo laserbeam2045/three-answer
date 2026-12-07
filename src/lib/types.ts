@@ -100,7 +100,74 @@ export interface BomberSet {
 
 // ---------- ルーム状態 ----------
 
-export type GameMode = "three" | "bomber" | "moji";
+export type GameMode = "three" | "bomber" | "moji" | "wiki";
+
+// ---------- 黒ひげWiki一発（Wikipedia の記事を、リンクを1つずつ公開して当てる） ----------
+
+/** 出題する記事（Wikipedia の冒頭部分。data/wiki/articles.json） */
+export interface WikiArticle {
+  /** Wikipedia のページ ID */
+  id: number;
+  title: string;
+  /** 冒頭部分の文章（段落は改行でつなぐ） */
+  text: string;
+  /** 公開できるリンクの位置 [開始, 終了)（text の文字位置）。記事名そのものを含むリンクは除いてある */
+  links: [number, number][];
+  /** 記事名の読み（分かるときだけ） */
+  reading: string | null;
+  /** 正解にする別名（Wikipedia のリダイレクト） */
+  aliases: string[];
+  /** 閲覧数の上位に入った月の数（データ作成時の目安。ゲームでは使わない） */
+  months?: number;
+}
+
+export interface WikiReveal {
+  /** 公開したリンクの番号（WikiArticle.links の位置） */
+  link: number;
+  by: string;
+  /** 時間切れで自動で公開された */
+  auto?: boolean;
+}
+
+export interface WikiGuess {
+  text: string;
+  correct: boolean;
+  /** パス（時間切れを含む） */
+  pass?: boolean;
+  /** 答えたときに公開されていたリンクの数 */
+  at: number;
+}
+
+export interface WikiRoundState {
+  /** 刺される側（記事を当てる人） */
+  guesser: string;
+  /** 刺す側（リンクを公開する人）。この順に1つずつ公開する */
+  revealers: string[];
+  /** 次に公開する人の、revealers での位置 */
+  turn: number;
+  /** reveal = 刺す側が公開する番, guess = 刺される側が答える番 */
+  step: "reveal" | "guess";
+  revealed: WikiReveal[];
+  guesses: WikiGuess[];
+}
+
+export interface WikiResult {
+  /** 何番目の出題か（qIndex） */
+  qIndex: number;
+  articleId: number;
+  title: string;
+  guesser: string;
+  /** 公開されたリンクの数 */
+  revealedCount: number;
+  /** correct = 当てた, missed = 当てられなかった, cancelled = 刺される側が抜けたので中止（得点なし） */
+  status: "correct" | "missed" | "cancelled";
+  /** 当てられたときに、最後にリンクを公開した人（ドボン） */
+  dobon: string | null;
+  /** この回の得点 */
+  points: Record<string, number>;
+  /** 刺す側それぞれが公開したリンクの数 */
+  reveals: Record<string, number>;
+}
 
 // ---------- ひと文字リーグ（1人1文字ずつ答える） ----------
 
@@ -225,6 +292,18 @@ export interface GameRecord {
   score: number;
   total: number;
   finishedAt: number;
+  /** 黒ひげWiki一発の最終順位（得点の高い順） */
+  ranking?: { name: string; score: number }[];
+}
+
+export interface RoomSettings {
+  answerSeconds: number;
+  bomberSecondsPerAnswer: number;
+  mojiSeconds?: number;
+  mojiRateMin?: number;
+  mojiRateMax?: number;
+  /** 黒ひげWiki一発で、1人が刺される側になる回数（1〜3） */
+  wikiRounds?: number;
 }
 
 export interface RoomState {
@@ -249,7 +328,7 @@ export interface RoomState {
   answers: Record<Role, AnswerState>;
   results: QuestionResult[];
   /** bomberSecondsPerAnswer: ファイブボンバーの答え1つあたりの秒数（制限時間 = これ × 答える数） */
-  settings: { answerSeconds: number; bomberSecondsPerAnswer: number; mojiSeconds?: number; mojiRateMin?: number; mojiRateMax?: number };
+  settings: RoomSettings;
   mode: GameMode;
   /** ファイブボンバーの参加者（参加順。回答はこの順に回る） */
   bomberPlayers: string[];
@@ -265,6 +344,20 @@ export interface RoomState {
   mojiUsedIds?: number[];
   /** このルームでこれまでに出した問題の ID（出した順。ゲームをまたいで、まだ出していない問題を優先する） */
   mojiAskedIds?: number[];
+  /** 黒ひげWiki一発の参加者（参加順。刺される側はこの順に回る） */
+  wikiPlayers?: string[];
+  /** このゲームで、それぞれが刺される側を終えた回数（中止の回は数えない） */
+  wikiTurns?: Record<string, number>;
+  /** 出題中・答え合わせ中の記事 */
+  wikiArticle?: WikiArticle | null;
+  wikiRound?: WikiRoundState | null;
+  wikiResults?: WikiResult[];
+  /** このゲームの合計点 */
+  wikiScores?: Record<string, number>;
+  /** このゲームで出した記事の ID */
+  wikiUsedIds?: number[];
+  /** このルームでこれまでに出した記事の ID（出した順。まだ出していない記事を優先する） */
+  wikiAskedIds?: number[];
 }
 
 // ---------- アクション ----------
@@ -299,7 +392,17 @@ export type Action =
   /** 自分の担当の1文字を入れる（決定前なら何度でも変えられる） */
   | { type: "mojiInput"; char: string }
   /** 決定する（locked: true）／決定を取り消す（false） */
-  | { type: "mojiLock"; locked: boolean };
+  | { type: "mojiLock"; locked: boolean }
+  | { type: "setWikiRounds"; rounds: number }
+  | { type: "wikiJoin" }
+  | { type: "wikiLeave" }
+  | { type: "wikiKick"; id: string }
+  /** 刺す側: リンクを1つ公開する（link: WikiArticle.links の位置） */
+  | { type: "wikiReveal"; link: number }
+  /** 刺される側: 記事名を答える */
+  | { type: "wikiGuess"; text: string }
+  /** 刺される側: 答えずに次の公開を待つ */
+  | { type: "wikiPass" };
 
 // ---------- クライアントに返す状態（redact済み） ----------
 
@@ -354,12 +457,112 @@ export interface RedactedState {
   allHands: Record<Role, string[]> | null; // resultsフェーズ or 観戦reveal時
   history: { result: QuestionResult; question: RevealedQuestion }[] | null; // resultsフェーズ
   score: number | null; // resultsフェーズ
-  settings: { answerSeconds: number; bomberSecondsPerAnswer: number; mojiSeconds?: number; mojiRateMin?: number; mojiRateMax?: number };
+  settings: RoomSettings;
   mode: GameMode;
   /** 現在のモードのセットの問題数 */
   questionCount: number;
   bomber: BomberView;
   moji: MojiView;
+  wiki: WikiView;
+}
+
+// ---------- 黒ひげWiki一発のクライアント向け状態 ----------
+
+/**
+ * 記事の文章の1かたまり。
+ * p = 句読点・かっこ・空白（いつも見える）, m = リンクでない文字（ずっと黒塗り）, l = リンク（公開できる）。
+ * 黒塗りの部分は、刺す側（と答え合わせ）にだけ t（文字）を送る。刺される側と観戦者には長さ n だけ
+ */
+export type WikiToken =
+  | { k: "p"; t: string }
+  | { k: "m"; n: number; t?: string }
+  | {
+      k: "l";
+      /** リンクの番号（wikiReveal で送る） */
+      i: number;
+      n: number;
+      t?: string;
+      /** 公開済みなら、公開した人の名前 */
+      by?: string;
+      /** 公開した順（1から） */
+      order?: number;
+    };
+
+export interface WikiPlayerView {
+  id: string;
+  name: string;
+  active: boolean;
+  isYou: boolean;
+  /** このゲームの合計点 */
+  score: number;
+}
+
+export interface WikiPointsView {
+  name: string;
+  isYou: boolean;
+  role: "guesser" | "revealer";
+  /** 公開したリンクの数（刺す側） */
+  reveals: number;
+  points: number;
+  dobon: boolean;
+}
+
+export interface WikiJudgedView {
+  qIndex: number;
+  title: string;
+  url: string;
+  status: WikiResult["status"];
+  guesserName: string;
+  guesserIsYou: boolean;
+  dobonName: string | null;
+  dobonIsYou: boolean;
+  revealedCount: number;
+  /** 全文（公開されたリンクは by つき） */
+  tokens: WikiToken[];
+  guesses: WikiGuess[];
+  points: WikiPointsView[];
+}
+
+export interface WikiView {
+  players: WikiPlayerView[];
+  isPlayer: boolean;
+  minPlayers: number;
+  maxPlayers: number;
+  /** 1人が刺される側になる回数 */
+  rounds: number;
+  /** このゲームの出題数の見込み（これまでの出題 ＋ 残りの刺される側の番。途中参加・離脱で変わる） */
+  totalTurns: number;
+  /** 残りの刺される側の番の数（判定中なら、次がなければ0） */
+  remainingTurns: number;
+  maxReveals: number;
+  /** questionフェーズ中のみ */
+  round: {
+    guesserId: string;
+    guesserName: string;
+    isGuesser: boolean;
+    /** 刺す側として全文が見えている */
+    seeAll: boolean;
+    step: "reveal" | "guess";
+    /** 今の番の人（公開する人／答える人） */
+    actorName: string;
+    isYourTurn: boolean;
+    /** 刺す側の順番（今の番の人から） */
+    revealers: { name: string; isYou: boolean; reveals: number; current: boolean }[];
+    revealedCount: number;
+    /** 公開できる残りのリンクの数 */
+    remaining: number;
+    tokens: WikiToken[];
+    /** 刺される側のこれまでの解答（はずれ・パス） */
+    guesses: WikiGuess[];
+    /** 最後に公開されたリンクの番号 */
+    lastLink: number | null;
+  } | null;
+  /** judgingフェーズ中のみ */
+  judged: WikiJudgedView | null;
+  /** resultsフェーズ中のみ。得点の高い順 */
+  ranking: { name: string; isYou: boolean; score: number; rank: number }[] | null;
+  /** resultsフェーズ中のみ */
+  history: { qIndex: number; title: string; url: string; status: WikiResult["status"]; guesserName: string; guesserIsYou: boolean; dobonName: string | null; revealedCount: number; myPoints: number | null }[] | null;
 }
 
 // ---------- ひと文字リーグのクライアント向け状態 ----------

@@ -112,6 +112,8 @@ export function useRoom(roomId: string): UseRoomResult {
         return { ...s, settings: { ...s.settings, mojiSeconds: action.seconds } };
       case "setMojiRate":
         return { ...s, settings: { ...s.settings, mojiRateMin: action.min, mojiRateMax: action.max } };
+      case "setWikiRounds":
+        return { ...s, settings: { ...s.settings, wikiRounds: action.rounds }, wiki: { ...s.wiki, rounds: action.rounds } };
       case "mojiLock":
         if (s.phase === "question" && s.moji.round) {
           return { ...s, moji: { ...s.moji, round: { ...s.moji.round, myLocked: action.locked } } };
@@ -183,7 +185,7 @@ export function useRoom(roomId: string): UseRoomResult {
     void poll();
     // ポーリングの間隔。保存先（Redis）の月間リクエスト数を節約するため、すぐには変わらない画面ほど空ける。
     // - ファイブボンバーの回答中: 爆弾が素早く回るので約0.5秒
-    // - ひと文字リーグの回答中: ほかの人の「決定」がすぐ見えるよう約0.7秒
+    // - ひと文字リーグの回答中: ほかの人の「決定」がすぐ見えるよう約0.7秒（黒ひげWiki一発の出題中も、公開・解答がすぐ見えるよう同じ）
     // - ロビー・結果画面: 約1.5秒
     // - それ以外: 約1秒
     // - タブを裏に回しているとき: 5秒（15秒通信が無いと自動で外れる判定に間に合う間隔）
@@ -195,7 +197,7 @@ export function useRoom(roomId: string): UseRoomResult {
         ? 5000
         : s?.mode === "bomber" && s.phase === "question"
           ? 450
-          : s?.mode === "moji" && s.phase === "question"
+          : (s?.mode === "moji" || s?.mode === "wiki") && s.phase === "question"
             ? 700
             : s?.phase === "lobby" || s?.phase === "results"
             ? 1500

@@ -10,6 +10,9 @@ import BomberRulesContent from "@/components/bomber/BomberRulesContent";
 import MojiPlayersPanel from "@/components/moji/MojiPlayersPanel";
 import MojiRulesContent from "@/components/moji/MojiRulesContent";
 import MojiRatePanel, { mojiAvailable } from "@/components/moji/MojiRatePanel";
+import WikiPlayersPanel from "@/components/wiki/WikiPlayersPanel";
+import WikiRulesContent from "@/components/wiki/WikiRulesContent";
+import { WIKI_MAX_PLAYERS, WIKI_MIN_PLAYERS, wikiWinnerText } from "@/lib/wiki/constants";
 import { MOJI_DEFAULT_RATE_MAX, MOJI_DEFAULT_RATE_MIN, MOJI_DEFAULT_SECONDS, MOJI_MAX_PLAYERS, MOJI_MIN_PLAYERS, MOJI_SECONDS_OPTIONS } from "@/lib/moji/engine";
 import { BOMBER_MAX_PLAYERS, BOMBER_SECONDS_PER_ANSWER_OPTIONS, BOMBER_SLOTS } from "@/lib/bomber/match";
 import type { GameMode, Role } from "@/lib/types";
@@ -26,6 +29,7 @@ const MODES: { mode: GameMode; title: string; desc: string }[] = [
   { mode: "three", title: "Three Answer", desc: "3人でカードを合体させて答える協力クイズ" },
   { mode: "bomber", title: "ファイブボンバー", desc: `1〜${BOMBER_MAX_PLAYERS}人で答えを5つつなぐリレークイズ` },
   { mode: "moji", title: "ひと文字リーグ", desc: `${MOJI_MIN_PLAYERS}〜${MOJI_MAX_PLAYERS}人で1文字ずつ答えをつくる協力クイズ` },
+  { mode: "wiki", title: "黒ひげWiki一発", desc: `${WIKI_MIN_PLAYERS}〜${WIKI_MAX_PLAYERS}人で、黒塗りの記事のリンクを1つずつ開けていく` },
 ];
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
@@ -84,10 +88,17 @@ export default function LobbyView({ room }: { room: UseRoomResult }) {
 
   const isBomber = state.mode === "bomber";
   const isMoji = state.mode === "moji";
+  const isWiki = state.mode === "wiki";
 
   // ---- 開始条件 ----
   const startReasons: string[] = [];
-  if (isMoji) {
+  if (isWiki) {
+    if (state.wiki.players.length < WIKI_MIN_PLAYERS) startReasons.push(`参加者が${WIKI_MIN_PLAYERS}人以上必要です`);
+    const inactive = state.wiki.players.filter((p) => !p.active);
+    if (inactive.length > 0) {
+      startReasons.push(`${inactive.map((p) => p.name).join("・")}さんが席を離れています`);
+    }
+  } else if (isMoji) {
     if (state.moji.players.length < MOJI_MIN_PLAYERS) startReasons.push(`参加者が${MOJI_MIN_PLAYERS}人以上必要です`);
     else if (
       mojiAvailable(
@@ -118,13 +129,13 @@ export default function LobbyView({ room }: { room: UseRoomResult }) {
       );
     }
   }
-  if (!isMoji && !state.setId) {
+  if (!isMoji && !isWiki && !state.setId) {
     startReasons.push("問題セットを選択してください");
   }
   const canStart = startReasons.length === 0;
 
   const titleOf = (setId: string) =>
-    setId === "moji" ? "ひと文字リーグ" : [...state.setMeta, ...state.bomber.setMeta].find((m) => m.id === setId)?.title ?? setId;
+    setId === "moji" ? "ひと文字リーグ" : setId === "wiki" ? "黒ひげWiki一発" : [...state.setMeta, ...state.bomber.setMeta].find((m) => m.id === setId)?.title ?? setId;
   const setMeta = isBomber ? state.bomber.setMeta : state.setMeta;
   const secondsOptions = isMoji ? MOJI_SECONDS_OPTIONS : isBomber ? BOMBER_SECONDS_PER_ANSWER_OPTIONS : SECONDS_OPTIONS;
   const currentSeconds = isMoji
@@ -221,6 +232,7 @@ export default function LobbyView({ room }: { room: UseRoomResult }) {
       {isBomber && <BomberPlayersPanel room={room} />}
       {isMoji && <MojiPlayersPanel room={room} />}
       {isMoji && <MojiRatePanel room={room} />}
+      {isWiki && <WikiPlayersPanel room={room} />}
 
       {/* 3. 席パネル */}
       {state.mode === "three" && (
@@ -297,7 +309,7 @@ export default function LobbyView({ room }: { room: UseRoomResult }) {
         ) : (
           <div className="flex flex-wrap gap-2">
             {state.spectators.map((sp, i) => {
-              const youAreSpectator = isMoji ? !state.moji.isPlayer : isBomber ? !state.bomber.isPlayer : state.you.role === null;
+              const youAreSpectator = isWiki ? !state.wiki.isPlayer : isMoji ? !state.moji.isPlayer : isBomber ? !state.bomber.isPlayer : state.you.role === null;
               const markYou = youAreSpectator && !youChipMarked && sp.name === state.you.name;
               if (markYou) youChipMarked = true;
               return (
@@ -325,7 +337,7 @@ export default function LobbyView({ room }: { room: UseRoomResult }) {
       </section>
 
       {/* 5. 問題セット選択（ルーム作成者のみ操作可）。ひと文字リーグは人数に合わせて自動で選ぶのでセットは無い */}
-      {!isMoji && (
+      {!isMoji && !isWiki && (
       <section className="ornate-2 p-3 sm:p-5">
         <SectionTitle>問題セット</SectionTitle>
         <HostOnlyNote show={!state.you.isHost} />
@@ -375,7 +387,8 @@ export default function LobbyView({ room }: { room: UseRoomResult }) {
       </section>
       )}
 
-      {/* 6. 制限時間設定（ルーム作成者のみ操作可） */}
+      {/* 6. 制限時間設定（ルーム作成者のみ操作可）。黒ひげWiki一発は持ち時間が決まっている */}
+      {!isWiki && (
       <section className="ornate-2 p-3 sm:p-5">
         <SectionTitle>{isBomber ? "制限時間（答え1つあたり）" : "解答時間（1問あたり）"}</SectionTitle>
         <HostOnlyNote show={!state.you.isHost} />
@@ -419,6 +432,7 @@ export default function LobbyView({ room }: { room: UseRoomResult }) {
           </p>
         )}
       </section>
+      )}
 
       {/* 7. 開始ボタン（ルーム作成者のみ） */}
       <section>
@@ -461,11 +475,15 @@ export default function LobbyView({ room }: { room: UseRoomResult }) {
                 className="slot flex items-center justify-between gap-2 text-sm px-3 py-2"
               >
                 <span className="text-ink truncate">{titleOf(rec.setId)}</span>
+                {rec.mode === "wiki" ? (
+                  <span className="shrink-0 font-bold text-gold truncate max-w-[60%]">{wikiWinnerText(rec)}</span>
+                ) : (
                 <span className="shrink-0 font-bold text-gold">
                   {rec.score}
                   {rec.mode !== "three" && "点"}{" "}
                   <span className="text-muted font-normal">/ {rec.total}</span>
                 </span>
+                )}
               </li>
             ))}
           </ul>
@@ -479,7 +497,7 @@ export default function LobbyView({ room }: { room: UseRoomResult }) {
             はじめての方へ ── ルールを見る
           </summary>
           <div className="px-4 sm:px-5 pb-5">
-            {isMoji ? <MojiRulesContent /> : isBomber ? <BomberRulesContent /> : <RulesContent />}
+            {isWiki ? <WikiRulesContent /> : isMoji ? <MojiRulesContent /> : isBomber ? <BomberRulesContent /> : <RulesContent />}
           </div>
         </details>
       </section>

@@ -43,6 +43,22 @@ import {
   setMojiRate,
   type MojiPool,
 } from "./moji/engine";
+import {
+  normalizeWiki,
+  setWikiRounds,
+  wikiBackToLobby,
+  wikiGuess,
+  wikiJoin,
+  wikiKick,
+  wikiLeave,
+  wikiNext,
+  wikiPass,
+  wikiReveal,
+  wikiStart,
+  wikiTick,
+  type WikiPool,
+} from "./wiki/engine";
+import { WIKI_DEFAULT_ROUNDS } from "./wiki/constants";
 
 export { EngineError };
 
@@ -76,7 +92,12 @@ export function createRoom(
     pausedRoles: [],
     answers: freshAnswers(),
     results: [],
-    settings: { answerSeconds: 45, bomberSecondsPerAnswer: BOMBER_DEFAULT_SECONDS_PER_ANSWER, mojiSeconds: MOJI_DEFAULT_SECONDS },
+    settings: {
+      answerSeconds: 45,
+      bomberSecondsPerAnswer: BOMBER_DEFAULT_SECONDS_PER_ANSWER,
+      mojiSeconds: MOJI_DEFAULT_SECONDS,
+      wikiRounds: WIKI_DEFAULT_ROUNDS,
+    },
     mode: "three",
     bomberPlayers: [],
     bomberRound: null,
@@ -87,6 +108,14 @@ export function createRoom(
     mojiResults: [],
     mojiUsedIds: [],
     mojiAskedIds: [],
+    wikiPlayers: [],
+    wikiTurns: {},
+    wikiArticle: null,
+    wikiRound: null,
+    wikiResults: [],
+    wikiScores: {},
+    wikiUsedIds: [],
+    wikiAskedIds: [],
   };
 }
 
@@ -104,6 +133,7 @@ export function normalizeRoom(state: RoomState): void {
   // 以前は「1問あたりの秒数」（bomberSeconds）だった。答え1つあたりに変えたので、無ければ既定値にする
   state.settings.bomberSecondsPerAnswer ??= BOMBER_DEFAULT_SECONDS_PER_ANSWER;
   normalizeMoji(state);
+  normalizeWiki(state);
 }
 
 export function roleOf(state: RoomState, token: string): Role | null {
@@ -132,6 +162,7 @@ export function tick(
   normalizeRoom(state);
   if (state.mode === "bomber") return bomberTick(state, presence, now);
   if (state.mode === "moji") return mojiTick(state, presence, now);
+  if (state.mode === "wiki") return wikiTick(state, presence, now);
 
   let changed = false;
 
@@ -201,13 +232,16 @@ export function applyAction(
   getBomberSet: GetBomberSet = defaultGetBomberSet,
   bomberHint?: BomberAnswerHint,
   /** ひと文字リーグの問題の候補（開始・次の問題で使う。サーバーが読み込んで渡す） */
-  mojiPool?: MojiPool
+  mojiPool?: MojiPool,
+  /** 黒ひげWiki一発の記事の候補（開始・次の出題で使う） */
+  wikiPool?: WikiPool
 ): void {
   normalizeRoom(state);
   ensureClient(state, token);
   const role = roleOf(state, token);
   const bomber = state.mode === "bomber";
   const moji = state.mode === "moji";
+  const wiki = state.mode === "wiki";
 
   if (state.mode !== "three" && (action.type === "select" || action.type === "lock" || action.type === "unlock"))
     throw new EngineError("このモードでは使えない操作です");
@@ -222,6 +256,17 @@ export function applyAction(
       action.type === "setMojiRate")
   )
     throw new EngineError("ひと文字リーグのモードではありません");
+  if (
+    !wiki &&
+    (action.type === "wikiJoin" ||
+      action.type === "wikiLeave" ||
+      action.type === "wikiKick" ||
+      action.type === "wikiReveal" ||
+      action.type === "wikiGuess" ||
+      action.type === "wikiPass" ||
+      action.type === "setWikiRounds")
+  )
+    throw new EngineError("黒ひげWiki一発のモードではありません");
   if (
     !bomber &&
     (action.type === "bomberJoin" ||
@@ -291,6 +336,7 @@ export function applyAction(
     case "start": {
       if (bomber) return bomberStart(state, token, presence, now, getBomberSet);
       if (moji) return mojiStart(state, token, presence, now, mojiPool);
+      if (wiki) return wikiStart(state, token, presence, now, wikiPool);
       if (state.phase !== "lobby") throw new EngineError("すでに開始しています");
       if (token !== state.hostToken)
         throw new EngineError("ルーム作成者のみゲームを開始できます");
@@ -344,6 +390,7 @@ export function applyAction(
     case "next": {
       if (bomber) return bomberNext(state, token, now, getBomberSet);
       if (moji) return mojiNext(state, token, now, mojiPool);
+      if (wiki) return wikiNext(state, token, now, wikiPool);
       if (state.phase !== "judging") throw new EngineError("判定フェーズではありません");
       if (token !== state.hostToken)
         throw new EngineError("次へ進めるのはルーム作成者のみです");
@@ -368,6 +415,7 @@ export function applyAction(
     case "backToLobby": {
       if (bomber) return bomberBackToLobby(state, token);
       if (moji) return mojiBackToLobby(state, token);
+      if (wiki) return wikiBackToLobby(state, token);
       if (state.phase !== "results") throw new EngineError("結果フェーズではありません");
       if (role === null && token !== state.hostToken)
         throw new EngineError("着席者またはホストのみ操作できます");
@@ -387,7 +435,7 @@ export function applyAction(
       if (state.phase !== "lobby") throw new EngineError("ロビーでのみ変更できます");
       if (token !== state.hostToken)
         throw new EngineError("ゲームの種類はルーム作成者のみ選べます");
-      if (action.mode !== "three" && action.mode !== "bomber" && action.mode !== "moji")
+      if (action.mode !== "three" && action.mode !== "bomber" && action.mode !== "moji" && action.mode !== "wiki")
         throw new EngineError("不正なモードです");
       if (state.mode === action.mode) return;
       state.mode = action.mode;
@@ -426,6 +474,21 @@ export function applyAction(
       return mojiInput(state, token, action.char, now);
     case "mojiLock":
       return mojiLock(state, token, action.locked === true, now);
+
+    case "setWikiRounds":
+      return setWikiRounds(state, token, action.rounds);
+    case "wikiJoin":
+      return wikiJoin(state, token);
+    case "wikiLeave":
+      return wikiLeave(state, token, now);
+    case "wikiKick":
+      return wikiKick(state, token, tokenByPublicId(state.wikiPlayers ?? [], action.id), now);
+    case "wikiReveal":
+      return wikiReveal(state, token, action.link, now);
+    case "wikiGuess":
+      return wikiGuess(state, token, action.text, now);
+    case "wikiPass":
+      return wikiPass(state, token, now);
 
     default: {
       const _exhaustive: never = action;

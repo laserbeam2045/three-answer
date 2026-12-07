@@ -12,6 +12,7 @@ import {
   mojiRateBuckets,
 } from "@/lib/moji/engine";
 import type { MojiQuestion } from "@/lib/types";
+import { wikiPool } from "@/lib/wiki/pool";
 import { redact } from "@/lib/redact";
 import { getStore, RoomNotFoundError } from "@/lib/store";
 import { storeErrorResponse } from "../../storeError";
@@ -52,6 +53,13 @@ const VALID_TYPES = new Set([
   "mojiKick",
   "mojiInput",
   "mojiLock",
+  "setWikiRounds",
+  "wikiJoin",
+  "wikiLeave",
+  "wikiKick",
+  "wikiReveal",
+  "wikiGuess",
+  "wikiPass",
 ]);
 
 export async function POST(
@@ -126,7 +134,9 @@ export async function POST(
         if (seen(s)) return false;
         // アクション適用前にも遅延遷移（期限切れ等）を評価する
         tick(s, presence, now, getSet);
-        applyAction(s, token, action, presence, now, getSet, allSets, getBomberSet, bomberHint, mojiPool);
+        // 黒ひげWiki一発の記事の候補は、開始・次の出題のときだけ渡す
+        const wiki = s.mode === "wiki" && (action.type === "start" || action.type === "next") ? wikiPool() : undefined;
+        applyAction(s, token, action, presence, now, getSet, allSets, getBomberSet, bomberHint, mojiPool, wiki);
         tick(s, presence, now, getSet);
         if (actionId) s.recentActionIds = [...(s.recentActionIds ?? []), actionId].slice(-40);
         return true;
