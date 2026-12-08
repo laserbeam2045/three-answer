@@ -336,8 +336,18 @@ async function langCounts(qids) {
   return counts;
 }
 
-/** 人物の記事か（冒頭が「名前（よみ、1990年〈…〉1月1日 - ）は、」の形） */
-const isPerson = (text) => /^[^（(\n]{1,40}[（(][^）)\n]*\d{3,4}年[^）)\n]*[-–—〜～]/.test(text);
+/**
+ * 人物の記事か。冒頭が「名前（よみ、1990年〈…〉1月1日 - ）は、」の形か、最初の文が「〜の武将である」のような書き方。
+ * 出題で人物とそれ以外の偏りをならすのと、外国の人名を名字だけでも正解にするのに使う
+ */
+const PERSON_ROLE =
+  /(武将|大名|戦国大名|政治家|作家|小説家|詩人|歌人|俳人|画家|絵師|浮世絵師|僧|僧侶|天皇|皇帝|皇后|女王|国王|王妃|将軍|軍人|武士|剣客|剣術家|志士|実業家|発明家|科学者|物理学者|化学者|医師|医学者|細菌学者|教育者|思想家|哲学者|作曲家|音楽家|歌手|俳優|女優|タレント|司会者|漫画家|アニメーター|映画監督|野球選手|プロ野球選手|サッカー選手|棋士|政治指導者|独裁者|革命家|探検家|航海者|商人|茶人|学者|国学者|蘭学者|測量家|旅行家|預言者|宗教家|指導者|皇族|貴族|公卿|女官|女房|随筆家|劇作家|芸術家|彫刻家|魚類学者)(である|であった|の一人|で、|。)/;
+const isPerson = (title, text) => {
+  if (/(時代|戦争|の戦い|の乱|の変|事件|条約)$/.test(title)) return false;
+  if (/^[^（(\n]{1,40}[（(][^）)\n]*\d{3,4}年[^）)\n]*[-–—〜～]/.test(text)) return true;
+  const first = text.split("。")[0] + "。";
+  return PERSON_ROLE.test(first) && !/(童話|物語|職業|資格|作品)/.test(first);
+};
 
 /**
  * 出題する記事の一覧（tools/wiki-famous.txt と、身近な言葉の tools/wiki-basic.txt）。誰もが知っている題材だけを人の目で選んだもの。
@@ -461,7 +471,7 @@ async function main() {
       aliases,
       months: monthsOf.get(title) ?? Math.max(0, ...p.redirects.map((r) => monthsOf.get(r) ?? 0)),
       langs: langs.get(p.qid) ?? 0,
-      person: isPerson(text),
+      person: isPerson(title, text),
     };
     // 一覧には転送元の名前（「ワンピース」など）で書いてあってもよい
     const famous = FAMOUS.has(title) || p.redirects.some((r) => FAMOUS.has(r));

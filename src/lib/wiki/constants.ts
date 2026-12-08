@@ -23,7 +23,7 @@ export const WIKI_GUESSER_BASE = 200;
 export const WIKI_GUESSER_STEP = 10;
 export const WIKI_GUESSER_MIN = 10;
 export const WIKI_GUESSER_MAX = 300;
-export const WIKI_MISS_PENALTY = 20;
+export const WIKI_MISS_PENALTY = 10;
 /** 刺す側の得点: 自分が公開したリンク1つにつき10点（記事の難しさで5〜20点に補正。ドボンした人は半分） */
 export const WIKI_REVEAL_POINTS = 10;
 export const WIKI_REVEAL_POINTS_MIN = 5;

@@ -94,6 +94,18 @@ describe("記事の文章の分け方と答えの照合", () => {
     expect(isWikiCorrect(ARASHI, "嵐（グループ）")).toBe(true);
     expect(isWikiCorrect(ARASHI, "")).toBe(false);
   });
+
+  it("外国の人名は、ふだん呼ぶ最後の部分だけでも正解", () => {
+    const edison = { title: "トーマス・エジソン", reading: "", aliases: [], person: true };
+    expect(isWikiCorrect(edison, "エジソン")).toBe(true);
+    expect(isWikiCorrect(edison, "トーマス")).toBe(false);
+    const beethoven = { title: "ルートヴィヒ・ヴァン・ベートーヴェン", reading: "", aliases: [], person: true };
+    expect(isWikiCorrect(beethoven, "ベートーベン")).toBe(true);
+    expect(isWikiCorrect({ title: "ジョン・F・ケネディ", reading: "", aliases: [], person: true }, "ケネディ")).toBe(true);
+    // 人物でない記事は、最後の部分だけでは正解にしない
+    expect(isWikiCorrect({ title: "サグラダ・ファミリア", reading: "", aliases: [] }, "ファミリア")).toBe(false);
+    expect(isWikiCorrect({ title: "マリー・アントワネット", reading: "", aliases: [], person: true }, "アントワネット")).toBe(true);
+  });
 });
 
 describe("黒ひげWiki一発", () => {
@@ -312,7 +324,7 @@ describe("黒ひげWiki一発: 運の要素を減らす補正", () => {
     expect(s.settings.wikiRounds).toBe(2);
   });
 
-  it("はずれ1回ごとに、当てたときの点から20点引く（パスは引かない）", () => {
+  it("はずれ1回ごとに、当てたときの点から10点引く（パスは引かない）", () => {
     const { s, run } = room(["p1", "p2"], [TOKYO_TOWER]);
     run(HOST, { type: "start" }, 0);
     run("p2", { type: "wikiReveal", link: 0 }, 1);
@@ -325,9 +337,9 @@ describe("黒ひげWiki一発: 運の要素を減らす補正", () => {
     run("p1", { type: "wikiGuess", text: "東京タワー" }, 8);
     const r = s.wikiResults!.at(-1)!;
     expect(r.misses).toBe(2);
-    // 4個目で正解: 200 − 40 = 160。はずれ2回で −40
-    expect(r.points.p1).toBe(120);
-    expect(wikiGuesserPoints(4, 2)).toBe(120);
+    // 4個目で正解: 200 − 40 = 160。はずれ2回で −20
+    expect(r.points.p1).toBe(140);
+    expect(wikiGuesserPoints(4, 2)).toBe(140);
   });
 
   it("難しさの補正: 平均より早く当てるほど高く、刺す側の1個あたりの点は難しいほど低い", () => {

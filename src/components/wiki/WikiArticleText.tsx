@@ -3,9 +3,20 @@
 import { useEffect, useRef } from "react";
 import type { WikiToken } from "@/lib/types";
 
+/** 黒塗り（リンクは青）。1文字ずつのマスに分けて、何文字あるか分かるようにする */
+function Cells({ n, link = false }: { n: number; link?: boolean }) {
+  return (
+    <span className={`wiki-cells ${link ? "wiki-cells-link" : ""}`} role="img" aria-label={`${link ? "リンク " : ""}${n}文字`}>
+      {Array.from({ length: n }, (_, j) => (
+        <span key={j} className="wiki-cell" />
+      ))}
+    </span>
+  );
+}
+
 /**
  * 記事の文章を、紙のような面に表示する。
- * - 句読点などはいつも見える。リンクでない文字は黒、まだ公開されていないリンクは青の黒塗り
+ * - 句読点などはいつも見える。リンクでない文字は黒、まだ公開されていないリンクは青の黒塗り（1文字ずつのマス）
  *   （刺す側には全文が見え、まだ公開されていないリンクを選べる）
  * - 公開されたリンクは青い字で、公開した順の番号つき。最後に公開したものは赤地に「最新」の札をつけて目立たせる
  * - followLast のときは、新しく公開されたリンクが画面の外にあれば、そこまでスクロールする
@@ -52,9 +63,7 @@ export default function WikiArticleText({
               {tk.t}
             </span>
           ) : (
-            <span key={k} className="wiki-ink" aria-label={`${tk.n}文字`}>
-              {"■".repeat(tk.n)}
-            </span>
+            <Cells key={k} n={tk.n} />
           );
         }
         const open = tk.by !== undefined;
@@ -76,9 +85,7 @@ export default function WikiArticleText({
         }
         if (tk.t === undefined) {
           return (
-            <span key={k} className="wiki-ink wiki-ink-link" aria-label={`リンク ${tk.n}文字`}>
-              {"■".repeat(tk.n)}
-            </span>
+            <Cells key={k} n={tk.n} link />
           );
         }
         if (onPick) {

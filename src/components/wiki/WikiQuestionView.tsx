@@ -7,6 +7,11 @@ import { WikiScoreboard } from "@/components/wiki/WikiPlayersPanel";
 import { WIKI_MISS_PENALTY, wikiGuesserPoints } from "@/lib/wiki/constants";
 import type { UseRoomResult } from "@/hooks/useRoom";
 
+/** 画面の真ん中に少しだけ出す知らせ: 自分の番（公開する・答える）と、はずれの減点 */
+type PopBody = { kind: "reveal" | "guess" } | { kind: "miss"; word: string; who: string | null };
+type Pop = PopBody & { id: number };
+const POP_MS = 1500;
+
 /**
  * 黒ひげWiki一発の出題画面。
  * - 刺す側: 全文が見える。自分の番になったら、まだ公開されていないリンクを選んで「公開する」
@@ -24,6 +29,50 @@ export default function WikiQuestionView({ room }: { room: UseRoomResult }) {
   const step = round?.step;
   const canGuess = !!round && round.isGuesser && round.step === "guess";
   const canReveal = !!round && round.seeAll && round.isYourTurn && round.step === "reveal";
+  const myTurn = canGuess || canReveal;
+  const qIndex = state?.qIndex;
+  const wrongs = round ? round.guesses.filter((g) => !g.correct && !g.pass) : [];
+  const missCount = wrongs.length;
+
+  // 画面の真ん中に少しだけ出す知らせ。重なったら順に出す
+  const [pops, setPops] = useState<Pop[]>([]);
+  const pushPop = (p: PopBody) => setPops((q) => [...q, { ...p, id: Date.now() + Math.random() }]);
+  const pop = pops[0] ?? null;
+  useEffect(() => {
+    if (!pop) return;
+    const t = setTimeout(() => setPops((q) => q.slice(1)), POP_MS);
+    return () => clearTimeout(t);
+  }, [pop]);
+
+  // はずれた（減点された）ときは、全員に知らせる
+  const missRef = useRef({ q: qIndex, n: missCount });
+  const lastWrong = wrongs.at(-1)?.text ?? "";
+  const guesserName = round?.guesserName ?? "";
+  const isGuesser = !!round?.isGuesser;
+  useEffect(() => {
+    const prev = missRef.current;
+    missRef.current = { q: qIndex, n: missCount };
+    if (prev.q !== qIndex || missCount <= prev.n) return;
+    pushPop({ kind: "miss", word: lastWrong, who: isGuesser ? null : guesserName });
+    if (isGuesser) navigator.vibrate?.([90, 60, 90]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [missCount, qIndex]);
+
+  // 自分の番が回ってきたら知らせる（画面の真ん中に出す・振動・タブの名前）
+  useEffect(() => {
+    if (!myTurn) return;
+    pushPop({ kind: canReveal ? "reveal" : "guess" });
+    navigator.vibrate?.(120);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myTurn, qIndex, revealedCount, step]);
+  useEffect(() => {
+    if (!myTurn) return;
+    const prev = document.title;
+    document.title = `▶あなたの番｜${prev}`;
+    return () => {
+      document.title = prev;
+    };
+  }, [myTurn]);
 
   // 公開・解答が進んだら、選んでいたリンクと入力を消す
   useEffect(() => {
@@ -40,7 +89,6 @@ export default function WikiQuestionView({ room }: { room: UseRoomResult }) {
 
   const pickedToken = picked === null ? null : round.tokens.find((t) => t.k === "l" && t.i === picked);
   const lastToken = round.lastLink === null ? null : round.tokens.find((t) => t.k === "l" && t.i === round.lastLink);
-  const missCount = round.guesses.filter((g) => !g.correct && !g.pass).length;
   const difficulty = { expected: round.expected, baseline: round.baseline };
   const nextPoints = wikiGuesserPoints(round.revealedCount, missCount, difficulty);
   // 記録から難しさが分かっている記事だけ、見込みを出す（記録が無いうちは補正なし）
@@ -82,7 +130,7 @@ export default function WikiQuestionView({ room }: { room: UseRoomResult }) {
   } else {
     status = canGuess ? (
       <>
-        <span className="text-gold-2 font-extrabold">記事名を答えてください。</span>今当てれば{nextPoints}点
+        <span className="text-gold-2 font-extrabold">あなたの番です。記事名を答えてください。</span>今当てれば{nextPoints}点
         <span className="text-muted">（はずれると−{WIKI_MISS_PENALTY}点）</span>
       </>
     ) : (
@@ -93,6 +141,7 @@ export default function WikiQuestionView({ room }: { room: UseRoomResult }) {
   }
 
   const misses = round.guesses.filter((g) => !g.correct);
+  const penalty = missCount * WIKI_MISS_PENALTY;
 
   return (
     <div className="flex-1 w-full max-w-3xl mx-auto flex flex-col gap-2 sm:gap-4 px-3 py-2 sm:p-6 pb-28">
@@ -109,7 +158,7 @@ export default function WikiQuestionView({ room }: { room: UseRoomResult }) {
 
       <TimerBar room={room} />
 
-      <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
+      <div className={`flex items-center justify-between gap-2 text-xs sm:text-sm ${myTurn ? "wiki-yourturn" : ""}`}>
         <p className="min-w-0 leading-snug">{status}</p>
         <p className="shrink-0 font-display font-extrabold text-gold tabular-nums">
           公開 {round.revealedCount}
@@ -194,14 +243,53 @@ export default function WikiQuestionView({ room }: { room: UseRoomResult }) {
       )}
 
       {misses.length > 0 && (
-        <ul className="flex flex-wrap gap-1.5 text-xs">
-          {misses.map((g, i) => (
-            <li key={i} className="px-2 py-0.5 rounded-md border border-line bg-panel-2 text-muted">
-              <span className="tabular-nums text-[10px] mr-1">{g.at}個目</span>
-              {g.pass ? "パス" : <span className="text-crimson line-through decoration-1">{g.text}</span>}
-            </li>
-          ))}
-        </ul>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          {/* はずれの減点の合計。当てたときの点から引かれる */}
+          {penalty > 0 && (
+            <span key={penalty} className="rise-in shrink-0 px-2 py-0.5 rounded-md bg-crimson text-white font-bold tabular-nums">
+              はずれ{missCount}回 −{penalty}点
+            </span>
+          )}
+          <ul className="contents">
+            {misses.map((g, i) => (
+              <li key={i} className="px-2 py-0.5 rounded-md border border-line bg-panel-2 text-muted">
+                <span className="tabular-nums text-[10px] mr-1">{g.at}個目</span>
+                {g.pass ? (
+                  "パス"
+                ) : (
+                  <>
+                    <span className="text-crimson line-through decoration-1">{g.text}</span>
+                    <span className="ml-1 text-crimson font-bold tabular-nums">−{WIKI_MISS_PENALTY}</span>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* 自分の番・はずれの知らせ（少しだけ出て消える） */}
+      {pop && (
+        <div className="wiki-pop-wrap" aria-live="assertive">
+          <div key={pop.id} className={`wiki-pop ${pop.kind === "miss" ? "wiki-pop-miss" : "wiki-pop-turn"}`}>
+            {pop.kind === "miss" ? (
+              <>
+                <p className="font-display text-3xl sm:text-4xl font-extrabold tracking-widest">はずれ！</p>
+                <p className="mt-1 text-sm sm:text-base font-bold">
+                  {pop.who ? `${pop.who}さん ` : ""}「{pop.word}」
+                </p>
+                <p className="mt-0.5 text-2xl sm:text-3xl font-extrabold tabular-nums">−{WIKI_MISS_PENALTY}点</p>
+              </>
+            ) : (
+              <>
+                <p className="font-display text-3xl sm:text-4xl font-extrabold tracking-widest">あなたの番！</p>
+                <p className="mt-1 text-sm sm:text-base font-bold">
+                  {pop.kind === "reveal" ? "公開するリンクを選んでください" : "記事名を答えるか、パスしてください"}
+                </p>
+              </>
+            )}
+          </div>
+        </div>
       )}
 
       <WikiArticleText

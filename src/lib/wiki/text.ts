@@ -45,10 +45,24 @@ export function coreTitle(title: string): string {
   return title.replace(/\s*\([^()]*\)$/, "").trim();
 }
 
-/** 正解にする書き方（正規化済み）: 記事名、曖昧さ回避を外した記事名、読み、別名 */
-export function wikiAnswerForms(article: Pick<WikiArticle, "title" | "reading" | "aliases">): Set<string> {
+/**
+ * 外国の人名の、ふだん呼ぶ部分（「トーマス・エジソン」の「エジソン」）。
+ * 人物の記事で、記事名が「・」でつながったカタカナのときの最後の部分（2文字以上）
+ */
+export function wikiSurname(article: Pick<WikiArticle, "title" | "person">): string | null {
+  if (!article.person) return null;
+  const core = coreTitle(article.title);
+  if (!/^[ァ-ヶー・＝=.．A-Za-z\s]+$/u.test(core) || !core.includes("・")) return null;
+  const last = core.split("・").pop()!.trim();
+  return [...last].length >= 2 ? last : null;
+}
+
+type Answerable = Pick<WikiArticle, "title" | "reading" | "aliases"> & { person?: boolean };
+
+/** 正解にする書き方（正規化済み）: 記事名、曖昧さ回避を外した記事名、読み、別名、外国の人名なら名字 */
+export function wikiAnswerForms(article: Answerable): Set<string> {
   const forms = new Set<string>();
-  for (const s of [article.title, coreTitle(article.title), article.reading ?? "", ...article.aliases]) {
+  for (const s of [article.title, coreTitle(article.title), article.reading ?? "", ...article.aliases, wikiSurname(article) ?? ""]) {
     for (const v of [s, coreTitle(s)]) {
       const n = normalizeAnswer(v);
       if (n) forms.add(n);
@@ -57,7 +71,7 @@ export function wikiAnswerForms(article: Pick<WikiArticle, "title" | "reading" |
   return forms;
 }
 
-export function isWikiCorrect(article: Pick<WikiArticle, "title" | "reading" | "aliases">, input: string): boolean {
+export function isWikiCorrect(article: Answerable, input: string): boolean {
   const n = normalizeAnswer(input);
   if (!n) return false;
   return wikiAnswerForms(article).has(n);

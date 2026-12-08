@@ -32,6 +32,10 @@ export default function WikiRulesContent() {
           参加者のうち1人が<strong className="text-gold">刺される側</strong>（記事を当てる人）、ほかの全員が
           <strong className="text-gold">刺す側</strong>です。{WIKI_MIN_PLAYERS}〜{WIKI_MAX_PLAYERS}人で遊べます。
         </p>
+        <p className="text-muted text-xs">
+          黒塗りは1文字ずつのマスに分かれていて、マスの数が文字数です（青いマスはまだ公開されていないリンク）。
+          出題する記事は、ほとんどの人が名前を知っているものだけです。
+        </p>
       </RuleSection>
       <RuleSection title="刺す側">
         <p>
@@ -45,7 +49,9 @@ export default function WikiRulesContent() {
           リンクが1つ公開されるごとに、<strong className="text-gold">1回だけ</strong>記事名を答えられます（パスもできます）。
           はずれると、当てたときの点から<strong className="text-gold">{WIKI_MISS_PENALTY}点</strong>引かれます（パスは減点なし）。自信があるときに答えましょう。
         </p>
-        <p className="text-muted text-xs">持ち時間は{WIKI_GUESS_SECONDS}秒。時間切れはパスになります。曖昧さ回避の「（漫画）」などは付けなくてかまいません。</p>
+        <p className="text-muted text-xs">持ち時間は{WIKI_GUESS_SECONDS}秒。時間切れはパスになります。曖昧さ回避の「（漫画）」などは付けなくてかまいません。
+          外国の人名は「エジソン」のように、ふだん呼ぶ名前だけでも正解です。
+        </p>
       </RuleSection>
       <RuleSection title="得点">
         <p>
