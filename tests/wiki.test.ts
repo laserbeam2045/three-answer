@@ -14,7 +14,7 @@ import {
 import { isWikiCorrect, wikiTokens } from "@/lib/wiki/text";
 import { takeWikiStatsPending, wikiDifficultyModel, wikiTotalTurns } from "@/lib/wiki/engine";
 import { parseWikiStats } from "@/lib/wiki/stats";
-import type { PresenceMap, WikiArticle, WikiStats } from "@/lib/types";
+import type { PresenceMap, WikiArticle, WikiGuessHint, WikiStats } from "@/lib/types";
 
 const HOST = "host-token-1";
 
@@ -105,6 +105,28 @@ describe("記事の文章の分け方と答えの照合", () => {
     // 人物でない記事は、最後の部分だけでは正解にしない
     expect(isWikiCorrect({ title: "サグラダ・ファミリア", reading: "", aliases: [] }, "ファミリア")).toBe(false);
     expect(isWikiCorrect({ title: "マリー・アントワネット", reading: "", aliases: [], person: true }, "アントワネット")).toBe(true);
+  });
+
+  it("県・市・シリーズなどを省いた呼び方、日本の人名の下の名前、漢数字、ヶ、長音のゆれも正解", () => {
+    const aichi = { title: "愛知県", reading: "あいちけん", aliases: [] };
+    expect(isWikiCorrect(aichi, "愛知")).toBe(true);
+    expect(isWikiCorrect(aichi, "あいち")).toBe(true);
+    expect(isWikiCorrect({ title: "東京都", reading: null, aliases: [] }, "東京")).toBe(true);
+    expect(isWikiCorrect({ title: "仮面ライダーシリーズ", reading: "かめんライダーシリーズ", aliases: [] }, "仮面ライダー")).toBe(true);
+    expect(isWikiCorrect({ title: "タイ王国", reading: "タイおうこく", aliases: [] }, "タイ")).toBe(true);
+    expect(isWikiCorrect({ title: "富士山", reading: "ふじさん", aliases: [] }, "富士")).toBe(true);
+    // 「山」「島」は読みで語尾と分かるときだけ。省くと1文字になるものは、読みも使わない
+    expect(isWikiCorrect({ title: "函館山", reading: "はこだてやま", aliases: [] }, "函館")).toBe(false);
+    expect(isWikiCorrect({ title: "桜島", reading: "さくらじま", aliases: [] }, "さくら")).toBe(false);
+    expect(isWikiCorrect({ title: "東京駅", reading: "とうきょうえき", aliases: [] }, "東京")).toBe(false);
+    const nobunaga = { ...NOBUNAGA, person: true };
+    expect(isWikiCorrect(nobunaga, "信長")).toBe(true);
+    expect(isWikiCorrect(nobunaga, "のぶなが")).toBe(true);
+    expect(isWikiCorrect(nobunaga, "織田")).toBe(false);
+    expect(isWikiCorrect({ title: "第二次世界大戦", reading: null, aliases: [] }, "第2次世界大戦")).toBe(true);
+    expect(isWikiCorrect({ title: "関ヶ原の戦い", reading: null, aliases: [] }, "関ケ原の戦い")).toBe(true);
+    expect(isWikiCorrect({ title: "関ヶ原の戦い", reading: null, aliases: [] }, "関が原の戦い")).toBe(true);
+    expect(isWikiCorrect({ title: "パーソナルコンピュータ", reading: null, aliases: [] }, "パーソナルコンピューター")).toBe(true);
   });
 });
 
@@ -322,6 +344,22 @@ describe("黒ひげWiki一発: 運の要素を減らす補正", () => {
   it("刺される側になる回数の初期値は2回", () => {
     const { s } = room(["p1", "p2"]);
     expect(s.settings.wikiRounds).toBe(2);
+  });
+
+  it("サーバーが AI で正解と判定した答え（同じ出題・同じ入力）だけを正解にする", () => {
+    const { s, all } = room(["p1", "p2"], [TOKYO_TOWER]);
+    const run = (token: string, action: Parameters<typeof applyAction>[2], now: number, hint?: WikiGuessHint) =>
+      applyAction(s, token, action, presenceFor(all, now), now, getSet, allSets, undefined, undefined, undefined, [TOKYO_TOWER], undefined, hint);
+    run(HOST, { type: "start" }, 0);
+    run("p2", { type: "wikiReveal", link: 0 }, 1);
+    // 入力が違うヒントは使わない
+    run("p1", { type: "wikiGuess", text: "とうきょうのタワー" }, 2, { qIndex: s.qIndex, text: "電波塔" });
+    expect(s.wikiRound!.guesses.at(-1)).toMatchObject({ correct: false });
+    run("p2", { type: "wikiReveal", link: 1 }, 3);
+    run("p1", { type: "wikiGuess", text: "とうきょうのタワー" }, 4, { qIndex: s.qIndex, text: "とうきょうのタワー" });
+    const r = s.wikiResults!.at(-1)!;
+    expect(r.status).toBe("correct");
+    expect(s.wikiRound!.guesses.at(-1)).toMatchObject({ correct: true, ai: true });
   });
 
   it("はずれ1回ごとに、当てたときの点から10点引く（パスは引かない）", () => {

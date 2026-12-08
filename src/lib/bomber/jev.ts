@@ -27,7 +27,7 @@ const CACHE_LIMIT = 2000;
  * 「どれを指している？」の選択式（choice）で聞くと「炭→炭素」「お正月→元日」のような
  * 近いだけの語も選ばれてしまうため、候補ごとに同一かどうかを判断させる。
  */
-const CRITERIA = {
+export const CRITERIA = {
   true:
     "同じものの別の書き方。例: すいそ／Hydrogen→水素、安部晋三→安倍晋三（読みが同じ変換違い）、" +
     "慶応義塾大学→慶應義塾大学、渋沢栄一→澁澤榮一（新字体と旧字体の違い）、" +
@@ -99,12 +99,50 @@ interface JevResponse {
   answers?: Record<string, { noul?: number }>;
 }
 
+export interface JevOptions {
+  apiKey?: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}
+
+/**
+ * Jev に Yes/No（noul）の質問をまとめて送り、質問ごとの「Yes」の確率を返す。
+ * API キーが無い・通信に失敗したときは null
+ */
+export async function askJevNoul(
+  state: string,
+  questions: Record<string, unknown>,
+  opts: JevOptions = {}
+): Promise<Record<string, number> | null> {
+  const apiKey = opts.apiKey ?? process.env.TYPESAFE_API_KEY;
+  if (!apiKey) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? TIMEOUT_MS);
+  try {
+    const res = await (opts.fetchImpl ?? fetch)(ENDPOINT, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "jev-latest", state, questions }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      console.warn(`[jev] HTTP ${res.status}`);
+      return null;
+    }
+    const data = (await res.json()) as JevResponse;
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(data.answers ?? {})) if (typeof v?.noul === "number") out[k] = v.noul;
+    return out;
+  } catch (e) {
+    console.warn("[jev] request failed:", e instanceof Error ? e.message : e);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** 入力が指している正解の index。どれでもない・判定できないときは -1 */
-export async function judgeWithJev(
-  question: BomberQuestion,
-  input: string,
-  opts: { apiKey?: string; fetchImpl?: typeof fetch; timeoutMs?: number } = {}
-): Promise<number> {
+export async function judgeWithJev(question: BomberQuestion, input: string, opts: JevOptions = {}): Promise<number> {
   const apiKey = opts.apiKey ?? process.env.TYPESAFE_API_KEY;
   const normalized = normalizeAnswer(input);
   if (!apiKey || !normalized) return -1;
@@ -114,40 +152,22 @@ export async function judgeWithJev(
   if (cached !== undefined) return cached;
 
   const candidates = pickCandidates(question, input);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? TIMEOUT_MS);
-  try {
-    const res = await (opts.fetchImpl ?? fetch)(ENDPOINT, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "jev-latest",
-        state: [`クイズの問題: ${question.q}`, `プレイヤーの入力: 「${input}」`].join("\n"),
-        questions: buildQuestions(question, input, candidates),
-      }),
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      console.warn(`[jev] HTTP ${res.status}`);
-      return -1;
+  const answers = await askJevNoul(
+    [`クイズの問題: ${question.q}`, `プレイヤーの入力: 「${input}」`].join("\n"),
+    buildQuestions(question, input, candidates),
+    { ...opts, apiKey }
+  );
+  if (!answers) return -1;
+  let index = -1;
+  let best = JEV_MIN_PROBABILITY;
+  candidates.forEach((i) => {
+    const p = answers[`a${i}`];
+    if (typeof p === "number" && p >= best) {
+      best = p;
+      index = i;
     }
-    const data = (await res.json()) as JevResponse;
-    let index = -1;
-    let best = JEV_MIN_PROBABILITY;
-    candidates.forEach((i) => {
-      const p = data.answers?.[`a${i}`]?.noul;
-      if (typeof p === "number" && p >= best) {
-        best = p;
-        index = i;
-      }
-    });
-    if (cache.size >= CACHE_LIMIT) cache.clear();
-    cache.set(cacheKey, index);
-    return index;
-  } catch (e) {
-    console.warn("[jev] request failed:", e instanceof Error ? e.message : e);
-    return -1;
-  } finally {
-    clearTimeout(timer);
-  }
+  });
+  if (cache.size >= CACHE_LIMIT) cache.clear();
+  cache.set(cacheKey, index);
+  return index;
 }

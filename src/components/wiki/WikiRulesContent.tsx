@@ -50,7 +50,8 @@ export default function WikiRulesContent() {
           はずれると、当てたときの点から<strong className="text-gold">{WIKI_MISS_PENALTY}点</strong>引かれます（パスは減点なし）。自信があるときに答えましょう。
         </p>
         <p className="text-muted text-xs">持ち時間は{WIKI_GUESS_SECONDS}秒。時間切れはパスになります。曖昧さ回避の「（漫画）」などは付けなくてかまいません。
-          外国の人名は「エジソン」のように、ふだん呼ぶ名前だけでも正解です。
+          「愛知」→「愛知県」、「信長」→「織田信長」、「エジソン」→「トーマス・エジソン」、「キムタク」→「木村拓哉」のような
+          ふだんの呼び方・読みがな・表記ゆれも正解です（はっきりしないものは AI が判定します）。
         </p>
       </RuleSection>
       <RuleSection title="得点">

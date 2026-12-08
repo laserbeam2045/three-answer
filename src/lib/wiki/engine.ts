@@ -12,7 +12,7 @@
  * - 途中参加: その回から刺す側に加わり、刺される側の番も設定した回数ぶん回ってくる（抜けて戻った人は、それまでの点と回数を引き継ぐ）
  * - 途中離脱: 抜けた人の残りの番は飛ばす。刺される側が抜けたら、その回は中止（得点なし。その人の回数にも数えない）
  */
-import type { PresenceMap, RoomState, TimerState, WikiArticle, WikiResult, WikiStats } from "../types";
+import type { PresenceMap, RoomState, TimerState, WikiArticle, WikiGuessHint, WikiResult, WikiStats } from "../types";
 import { isActive } from "../types";
 import { EngineError } from "../errors";
 import { isExpired } from "../time";
@@ -481,14 +481,34 @@ export function wikiReveal(state: RoomState, token: string, link: number, now: n
   reveal(state, token, link, now, false);
 }
 
-export function wikiGuess(state: RoomState, token: string, text: string, now: number): void {
+/** 答えの入力を整える（前後の空白を除き、60文字まで） */
+export function cleanWikiGuess(text: unknown): string {
+  return String(text ?? "").trim().slice(0, 60);
+}
+
+/**
+ * 手元の照合では一致せず、AI の表記ゆれ判定に回す答えなら、その記事。
+ * 刺される側が答える番で、入力があり、手元の照合で不正解のときだけ
+ */
+export function wikiGuessNeedingAi(state: RoomState, token: string, input: string): WikiArticle | null {
+  const r = state.wikiRound;
+  const a = state.wikiArticle;
+  if (state.mode !== "wiki" || state.phase !== "question" || !r || !a) return null;
+  if (r.guesser !== token || r.step !== "guess" || !input) return null;
+  return isWikiCorrect(a, input) ? null : a;
+}
+
+export function wikiGuess(state: RoomState, token: string, text: string, now: number, hint?: WikiGuessHint): void {
   const r = currentRound(state);
   if (r.guesser !== token) throw new EngineError("答えるのは刺される側の人です");
   if (r.step !== "guess") throw new EngineError("リンクが公開されるのを待っています");
-  const t = String(text ?? "").trim().slice(0, 60);
+  const t = cleanWikiGuess(text);
   if (!t) throw new EngineError("記事名を入力してください");
-  const correct = isWikiCorrect(state.wikiArticle!, t);
-  r.guesses = [...r.guesses, { text: t, correct, at: r.revealed.length }];
+  const local = isWikiCorrect(state.wikiArticle!, t);
+  // サーバーが AI で正解と判定しておいた答え（同じ出題・同じ入力のときだけ）
+  const ai = !local && !!hint && hint.qIndex === state.qIndex && hint.text === t;
+  const correct = local || ai;
+  r.guesses = [...r.guesses, { text: t, correct, at: r.revealed.length, ...(ai ? { ai: true } : {}) }];
   if (correct) finishRound(state, "correct");
   else afterMiss(state, now);
 }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { Action, BomberAnswerHint } from "@/lib/types";
+import type { Action, BomberAnswerHint, WikiGuessHint } from "@/lib/types";
 import { applyAction, EngineError, normalizeRoom, tick } from "@/lib/engine";
 import { cleanAnswerInput, questionNeedingAi } from "@/lib/bomber/engine";
 import { judgeWithJev } from "@/lib/bomber/jev";
@@ -13,7 +13,8 @@ import {
 } from "@/lib/moji/engine";
 import type { MojiQuestion, WikiStats } from "@/lib/types";
 import { wikiPool } from "@/lib/wiki/pool";
-import { takeWikiStatsPending } from "@/lib/wiki/engine";
+import { cleanWikiGuess, takeWikiStatsPending, wikiGuessNeedingAi } from "@/lib/wiki/engine";
+import { judgeWikiWithJev } from "@/lib/wiki/jev";
 import { loadWikiStats, recordWikiStats } from "@/lib/wiki/stats";
 import { redact } from "@/lib/redact";
 import { getStore, RoomNotFoundError } from "@/lib/store";
@@ -114,6 +115,19 @@ export async function POST(
         if (answerIndex >= 0) bomberHint = { qIndex: current.qIndex, text: input, answerIndex };
       }
     }
+    // 黒ひげWiki一発の答えも同じく、手元の照合で一致しなければ AI（Jev）で表記ゆれを判定しておく（「愛知」→「愛知県」など）
+    let wikiHint: WikiGuessHint | undefined;
+    if (action.type === "wikiGuess" && !seen(current)) {
+      normalizeRoom(current);
+      const input = cleanWikiGuess(action.text);
+      const article = wikiGuessNeedingAi(current, token, input);
+      if (article) {
+        const tj = performance.now();
+        const ok = await judgeWikiWithJev(article, input);
+        tJev = performance.now() - tj;
+        if (ok) wikiHint = { qIndex: current.qIndex, text: input };
+      }
+    }
 
     // ひと文字リーグの開始・次の問題では、人数に合う問題を選ぶために候補を読み込んでおく
     // （いなくなった人が外れて人数が減ることがあるので、今の人数と1人少ない人数の分を読む。正答率は選んだ範囲の分だけ）
@@ -149,13 +163,13 @@ export async function POST(
         const wiki = s.mode === "wiki" && (action.type === "start" || action.type === "next") ? wikiPool() : undefined;
         // ロビーに戻ると結果が消えるので、操作の前にも取り出しておく
         if (s.mode === "wiki") wikiPending.push(...takeWikiStatsPending(s));
-        applyAction(s, token, action, presence, now, getSet, allSets, getBomberSet, bomberHint, mojiPool, wiki, wikiStats);
+        applyAction(s, token, action, presence, now, getSet, allSets, getBomberSet, bomberHint, mojiPool, wiki, wikiStats, wikiHint);
         tick(s, presence, now, getSet);
         if (s.mode === "wiki") wikiPending.push(...takeWikiStatsPending(s));
         if (actionId) s.recentActionIds = [...(s.recentActionIds ?? []), actionId].slice(-40);
         return true;
       },
-      bomberHint ? undefined : current
+      bomberHint || wikiHint ? undefined : current
     );
     if (wikiPending.length > 0) await recordWikiStats(wikiPending);
     const redacted = redact(state, presence, token, now, getSet, allSets, false);

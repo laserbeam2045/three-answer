@@ -6,6 +6,7 @@ import type {
   QuestionSet,
   Role,
   RoomState,
+  WikiGuessHint,
   WikiStats,
 } from "./types";
 import { ROLES, isActive } from "./types";
@@ -237,7 +238,9 @@ export function applyAction(
   /** 黒ひげWiki一発の記事の候補（開始・次の出題で使う） */
   wikiPool?: WikiPool,
   /** 黒ひげWiki一発の、記事ごとのこれまでの記録（難しさの見込みに使う。無ければ補正なし） */
-  wikiStats?: WikiStats
+  wikiStats?: WikiStats,
+  /** 黒ひげWiki一発の答えを、サーバーが事前に AI で正解と判定した結果 */
+  wikiHint?: WikiGuessHint
 ): void {
   normalizeRoom(state);
   ensureClient(state, token);
@@ -489,7 +492,7 @@ export function applyAction(
     case "wikiReveal":
       return wikiReveal(state, token, action.link, now);
     case "wikiGuess":
-      return wikiGuess(state, token, action.text, now);
+      return wikiGuess(state, token, action.text, now, wikiHint);
     case "wikiPass":
       return wikiPass(state, token, now);
 

@@ -144,6 +144,17 @@ export interface WikiGuess {
   pass?: boolean;
   /** 答えたときに公開されていたリンクの数 */
   at: number;
+  /** 手元の照合では一致せず、AI（Jev）の表記ゆれ判定で正解になった */
+  ai?: boolean;
+}
+
+/**
+ * 黒ひげWiki一発の答えを、サーバーが事前に AI で判定した結果（クライアントからは受け取らない）。
+ * qIndex と text が一致するときだけ使う。ここに来るのは正解と判定されたものだけ
+ */
+export interface WikiGuessHint {
+  qIndex: number;
+  text: string;
 }
 
 export interface WikiRoundState {

@@ -153,6 +153,11 @@ export default function WikiJudgingView({ room }: { room: UseRoomResult }) {
                 <span className="tabular-nums text-[10px] mr-1">{g.at}個目</span>
                 {g.text}
                 {g.correct ? " ○" : " ×"}
+                {g.ai && (
+                  <span className="ml-1 text-[10px] text-muted" title="表記ゆれをAIで判定して正解にしました">
+                    （AI判定）
+                  </span>
+                )}
               </li>
             ))}
         </ul>
