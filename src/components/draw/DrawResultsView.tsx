@@ -6,7 +6,7 @@ import MyStats from "@/components/MyStats";
 import OrnateTitle from "@/components/OrnateTitle";
 import type { UseRoomResult } from "@/hooks/useRoom";
 import type { DrawnPicture } from "@/lib/types";
-import PictureZoom from "./PictureZoom";
+import PictureZoom, { zoomOrigin } from "./PictureZoom";
 
 const MEDALS = ["🥇", "🥈", "🥉"];
 
@@ -113,6 +113,7 @@ export default function DrawResultsView({ room }: { room: UseRoomResult }) {
                         <button
                           type="button"
                           onClick={() => setZoom({ picture: p, name: r.name })}
+                          data-zoom-key={`res-${p.id}-${p.index}`}
                           className="block aspect-square rounded-md bg-white overflow-hidden cursor-zoom-in"
                           aria-label={`${r.name}さんの「${p.prompt}」を拡大`}
                         >
@@ -144,6 +145,7 @@ export default function DrawResultsView({ room }: { room: UseRoomResult }) {
           image={zoom.picture.image}
           title={`「${zoom.picture.prompt}」`}
           caption={`${zoom.name}さんの絵 ／ AI「${zoom.picture.guess}」${zoom.picture.ai ? "（AI判定）" : ""}`}
+          getOrigin={() => zoomOrigin(`res-${zoom.picture.id}-${zoom.picture.index}`)}
           onClose={() => setZoom(null)}
         />
       )}

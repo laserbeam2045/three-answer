@@ -5,7 +5,7 @@ import TimerBar from "@/components/TimerBar";
 import type { UseRoomResult } from "@/hooks/useRoom";
 import { DRAW_LIVE_POLL_MS, DRAW_MIN_INTERVAL_MS } from "@/lib/draw/constants";
 import DrawCanvas, { strokesToDataUrl, type Stroke } from "./DrawCanvas";
-import PictureZoom from "./PictureZoom";
+import PictureZoom, { zoomOrigin } from "./PictureZoom";
 
 interface LiveEntry {
   id: string;
@@ -184,6 +184,7 @@ export default function DrawRaceView({ room }: { room: UseRoomResult }) {
                 <button
                   type="button"
                   onClick={() => setZoomId(p.id)}
+                  data-zoom-key={`live-${p.id}`}
                   aria-label={`${p.name}さんの絵を拡大`}
                   className="relative w-full aspect-square rounded-md bg-white overflow-hidden flex items-center justify-center"
                 >
@@ -298,6 +299,7 @@ export default function DrawRaceView({ room }: { room: UseRoomResult }) {
                     <button
                       type="button"
                       onClick={() => setZoomId(p.id)}
+                  data-zoom-key={`live-${p.id}`}
                       aria-label={`${p.name}さんの絵を拡大`}
                       className="aspect-square rounded-lg bg-white overflow-hidden flex items-center justify-center cursor-zoom-in"
                     >
@@ -353,6 +355,7 @@ export default function DrawRaceView({ room }: { room: UseRoomResult }) {
               ]
                 .filter(Boolean)
                 .join(" ／ ")}
+              getOrigin={() => zoomOrigin(`live-${zoomId}`)}
               onClose={() => setZoomId(null)}
             />
           );
