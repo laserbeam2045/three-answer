@@ -25,9 +25,16 @@ function paint(ctx: CanvasRenderingContext2D, strokes: readonly Stroke[], size: 
       ctx.fill();
       continue;
     }
+    // 点と点の中間を通る曲線でつなぎ、指の動きの細かいカクつきをならす
     ctx.beginPath();
     ctx.moveTo(s[0][0] * size, s[0][1] * size);
-    for (let i = 1; i < s.length; i++) ctx.lineTo(s[i][0] * size, s[i][1] * size);
+    for (let i = 1; i < s.length - 1; i++) {
+      const mx = ((s[i][0] + s[i + 1][0]) / 2) * size;
+      const my = ((s[i][1] + s[i + 1][1]) / 2) * size;
+      ctx.quadraticCurveTo(s[i][0] * size, s[i][1] * size, mx, my);
+    }
+    const last = s[s.length - 1];
+    ctx.lineTo(last[0] * size, last[1] * size);
     ctx.stroke();
   }
 }

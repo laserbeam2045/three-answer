@@ -4,13 +4,16 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 
 /**
  * 絵を大きく見る（ファイブボンバーの写真の拡大と同じ操作）。
- * 元の絵の位置から広がって開き、タップ・上下へのスワイプ・Esc で閉じる。スワイプ中は絵が指についてきて、
- * 少しだけ動かして離したら元に戻る。閉じるときは元の絵の位置へ縮んで収まる
+ * 元の絵の位置から広がって開き、タップ・上下へのスワイプ・Esc で閉じる。左右へのスワイプ（← → キー・左右のボタン）で
+ * 前後の絵に切り替える。スワイプ中は絵が指についてきて、少しだけ動かして離したら元に戻る。
+ * 閉じるときは元の絵の位置へ縮んで収まる
  */
 
 const OPEN_MS = 340;
 const CLOSE_MS = 300;
 const SNAP_BACK_MS = 220;
+const SLIDE_OUT_MS = 150;
+const SLIDE_IN_MS = 220;
 const EASE = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 /** 元の絵（rounded-md）と大きい絵（rounded-xl）の角の丸み */
 const THUMB_RADIUS = 6;
@@ -18,6 +21,9 @@ const FRAME_RADIUS = 12;
 /** これより上下に動かすか、これより速く払ったら閉じる */
 const DISMISS_PX = 90;
 const DISMISS_SPEED = 0.6; // px/ms
+/** これより左右に動かすか、これより速く払ったら前後の絵へ */
+const SWITCH_PX = 70;
+const SWITCH_SPEED = 0.5; // px/ms
 /** これ以上動いたらタップではなくスワイプとみなす */
 const TAP_SLOP = 8;
 
@@ -53,15 +59,25 @@ export function zoomOrigin(key: string): HTMLElement | null {
 }
 
 export default function PictureZoom({
+  itemKey,
   image,
   title,
-  caption,
+  lines = [],
+  position,
+  onNavigate,
   getOrigin,
   onClose,
 }: {
+  /** いま見ている絵を表す値（前後の絵に切り替わったことを知るのに使う） */
+  itemKey: string;
   image: string | null;
   title: string;
-  caption?: string;
+  /** 題の下に出す説明（1要素が1行） */
+  lines?: string[];
+  /** 何枚目か（0 始まり）と全部の枚数。1枚だけのときは切り替えない */
+  position?: { index: number; count: number };
+  /** 前（-1）・次（+1）の絵へ */
+  onNavigate?: (dir: -1 | 1) => void;
   /** 元の絵の要素（開く・閉じる動きの起点。見つからないときは、その場で拡大・縮小する） */
   getOrigin: () => HTMLElement | null;
   onClose: () => void;
@@ -70,8 +86,22 @@ export default function PictureZoom({
   const backRef = useRef<HTMLDivElement>(null);
   const infoRef = useRef<HTMLDivElement>(null);
   const closing = useRef(false);
-  const drag = useRef<{ id: number; x0: number; y0: number; dy: number; moved: boolean; samples: { y: number; t: number }[] } | null>(null);
+  const sliding = useRef(false);
+  /** 切り替えた向き（次の絵を、その向きから滑り込ませる） */
+  const enterFrom = useRef<-1 | 1 | null>(null);
+  const drag = useRef<{
+    id: number;
+    x0: number;
+    y0: number;
+    dx: number;
+    dy: number;
+    axis: "x" | "y" | null;
+    samples: { x: number; y: number; t: number }[];
+  } | null>(null);
   const [side, setSide] = useState(fitSide);
+
+  const multi = !!position && position.count > 1 && !!onNavigate;
+  const canGo = (dir: -1 | 1) => multi && position!.index + dir >= 0 && position!.index + dir < position!.count;
 
   /** transform をかけていないときの枠の位置（枠は画面の中央に置いていて、transform は中心を基準にかける） */
   const restRect = useCallback(() => {
@@ -101,6 +131,26 @@ export default function PictureZoom({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // 前後の絵に切り替わったら、払った向きの反対側から滑り込ませる
+  useLayoutEffect(() => {
+    const dir = enterFrom.current;
+    enterFrom.current = null;
+    sliding.current = false;
+    const frame = frameRef.current;
+    if (!frame || dir === null) return;
+    frame.getAnimations().forEach((a) => a.cancel());
+    frame.style.transform = "";
+    if (prefersReducedMotion()) return;
+    frame.animate(
+      [
+        { transform: `translate(${dir * side * 0.5}px, 0px) scale(0.92)`, opacity: 0 },
+        { transform: REST, opacity: 1 },
+      ],
+      { duration: SLIDE_IN_MS, easing: EASE }
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itemKey]);
+
   // 画面の大きさ（スマホの縦横）が変わったら合わせる
   useEffect(() => {
     const onResize = () => setSide(fitSide());
@@ -120,13 +170,13 @@ export default function PictureZoom({
         return;
       }
       const cs = getComputedStyle(frame);
-      const from: Keyframe = { transform: cs.transform === "none" ? REST : cs.transform, clipPath: cs.clipPath };
+      const from: Keyframe = { transform: cs.transform === "none" ? REST : cs.transform, clipPath: cs.clipPath, opacity: cs.opacity };
       const rest = restRect();
       frame.getAnimations().forEach((a) => a.cancel());
       const thumb = getOrigin()?.getBoundingClientRect();
       const to: Keyframe =
         thumb && onScreen(thumb)
-          ? thumbPose(thumb, rest, side)
+          ? { ...thumbPose(thumb, rest, side), opacity: 1 }
           : { transform: `translate(0px, ${dir * window.innerHeight * 0.4}px) scale(0.6)`, clipPath: FULL_CLIP, opacity: 0 };
       const anim = frame.animate([from, to], { duration: CLOSE_MS, easing: EASE, fill: "forwards" });
       for (const el of [backRef.current, infoRef.current]) {
@@ -140,24 +190,62 @@ export default function PictureZoom({
     [getOrigin, onClose, restRect, side]
   );
 
+  /** 前後の絵へ: いまの絵を払った向きへ滑らせて消し、次の絵に切り替える */
+  const go = useCallback(
+    (dir: -1 | 1) => {
+      if (closing.current || sliding.current || !onNavigate || !position) return;
+      if (position.index + dir < 0 || position.index + dir >= position.count) return;
+      const frame = frameRef.current;
+      enterFrom.current = dir;
+      if (!frame || prefersReducedMotion()) {
+        onNavigate(dir);
+        return;
+      }
+      sliding.current = true;
+      const cs = getComputedStyle(frame);
+      const from = cs.transform === "none" ? REST : cs.transform;
+      frame.getAnimations().forEach((a) => a.cancel());
+      frame.style.transform = "";
+      const anim = frame.animate(
+        [
+          { transform: from, opacity: 1 },
+          { transform: `translate(${-dir * side * 0.6}px, 0px) scale(0.92)`, opacity: 0 },
+        ],
+        { duration: SLIDE_OUT_MS, easing: "ease-in", fill: "forwards" }
+      );
+      anim.onfinish = () => onNavigate(dir);
+    },
+    [onNavigate, position, side]
+  );
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
+      else if (e.key === "ArrowRight") go(1);
+      else if (e.key === "ArrowLeft") go(-1);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [close]);
+  }, [close, go]);
 
-  /** スワイプ中: 絵を指に合わせて動かし、上下に離れるほど小さく、背景を薄くする */
-  const follow = (dx: number, dy: number) => {
+  /** 上下のスワイプ中: 絵を指に合わせて動かし、上下に離れるほど小さく、背景を薄くする */
+  const followY = (dx: number, dy: number) => {
     const p = Math.min(1, Math.abs(dy) / (window.innerHeight * 0.5));
-    if (frameRef.current) frameRef.current.style.transform = `translate(${dx}px, ${dy}px) scale(${1 - p * 0.3})`;
+    if (frameRef.current) frameRef.current.style.transform = `translate(${dx * 0.3}px, ${dy}px) scale(${1 - p * 0.3})`;
     if (backRef.current) backRef.current.style.opacity = String(1 - p * 0.85);
     if (infoRef.current) infoRef.current.style.opacity = String(Math.max(0, 1 - p * 3));
   };
 
+  /** 左右のスワイプ中: 絵を横に動かす（前後の絵がない側は、引っぱっても少ししか動かない） */
+  const followX = (dx: number) => {
+    const x = canGo(dx < 0 ? 1 : -1) ? dx : dx * 0.25;
+    if (frameRef.current) frameRef.current.style.transform = `translate(${x}px, 0px) scale(1)`;
+  };
+
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (closing.current || drag.current || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (closing.current || sliding.current || drag.current || (e.pointerType === "mouse" && e.button !== 0)) return;
+    // 左右のボタンは、そのボタンの操作にまかせる
+    if ((e.target as Element).closest("button")) return;
     // 開く動き・戻る動きの途中でつかんだら、その位置から動かす
     for (const el of [frameRef.current, backRef.current, infoRef.current]) {
       if (!el) continue;
@@ -169,19 +257,23 @@ export default function PictureZoom({
       else el.style.opacity = o;
     }
     e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, dy: 0, moved: false, samples: [{ y: e.clientY, t: e.timeStamp }] };
+    drag.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, axis: null, samples: [{ x: e.clientX, y: e.clientY, t: e.timeStamp }] };
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     if (!d || d.id !== e.pointerId || closing.current) return;
-    const dx = e.clientX - d.x0;
+    d.dx = e.clientX - d.x0;
     d.dy = e.clientY - d.y0;
-    if (!d.moved && Math.hypot(dx, d.dy) < TAP_SLOP) return;
-    d.moved = true;
-    d.samples.push({ y: e.clientY, t: e.timeStamp });
+    if (!d.axis) {
+      if (Math.hypot(d.dx, d.dy) < TAP_SLOP) return;
+      // 動き出しの向きで、左右（切り替え）か上下（閉じる）かを決める。切り替える先がないときは上下だけ
+      d.axis = multi && Math.abs(d.dx) > Math.abs(d.dy) ? "x" : "y";
+    }
+    d.samples.push({ x: e.clientX, y: e.clientY, t: e.timeStamp });
     if (d.samples.length > 8) d.samples.shift();
-    follow(dx, d.dy);
+    if (d.axis === "x") followX(d.dx);
+    else followY(d.dx, d.dy);
   };
 
   /** 少しだけ動かして離したら、元の位置・大きさに戻す */
@@ -204,23 +296,35 @@ export default function PictureZoom({
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
     drag.current = null;
-    if (closing.current) return;
-    if (!d.moved) {
+    if (closing.current || sliding.current) return;
+    if (!d.axis) {
       close();
       return;
     }
-    // 離す直前（約0.1秒）の上下の速さ
+    // 離す直前（約0.1秒）の速さ
     const first = d.samples.find((s) => e.timeStamp - s.t <= 100) ?? d.samples[d.samples.length - 1];
-    const speed = e.timeStamp > first.t ? (e.clientY - first.y) / (e.timeStamp - first.t) : 0;
-    if (Math.abs(d.dy) > DISMISS_PX || Math.abs(speed) > DISMISS_SPEED) close(Math.sign(d.dy || speed));
+    const dt = e.timeStamp - first.t;
+    const vx = dt > 0 ? (e.clientX - first.x) / dt : 0;
+    const vy = dt > 0 ? (e.clientY - first.y) / dt : 0;
+    if (d.axis === "x") {
+      // 左へ払ったら次、右へ払ったら前
+      const dir: -1 | 1 = (d.dx || vx) < 0 ? 1 : -1;
+      if ((Math.abs(d.dx) > SWITCH_PX || Math.abs(vx) > SWITCH_SPEED) && canGo(dir)) go(dir);
+      else snapBack();
+      return;
+    }
+    if (Math.abs(d.dy) > DISMISS_PX || Math.abs(vy) > DISMISS_SPEED) close(Math.sign(d.dy || vy));
     else snapBack();
   };
 
   const onPointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
     if (drag.current?.id !== e.pointerId) return;
     drag.current = null;
-    if (!closing.current) snapBack();
+    if (!closing.current && !sliding.current) snapBack();
   };
+
+  const arrow =
+    "hidden sm:flex absolute top-1/2 -translate-y-1/2 w-11 h-11 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 text-white text-3xl leading-none cursor-pointer transition-opacity disabled:opacity-0 disabled:pointer-events-none";
 
   return (
     <div
@@ -233,7 +337,7 @@ export default function PictureZoom({
       onPointerCancel={onPointerCancel}
       className="draw-zoom fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 p-4 cursor-zoom-out select-none touch-none overscroll-contain"
     >
-      <div ref={backRef} aria-hidden className="absolute inset-0 bg-black/80" />
+      <div ref={backRef} aria-hidden className="absolute inset-0 bg-black/85" />
       <div
         ref={frameRef}
         className="relative shrink-0 overflow-hidden bg-white shadow-2xl will-change-transform flex items-center justify-center"
@@ -246,11 +350,29 @@ export default function PictureZoom({
           <span className="text-sm text-neutral-400">まだ描いていません</span>
         )}
       </div>
-      <div ref={infoRef} className="relative flex flex-col items-center gap-1">
-        <p className="font-display text-xl sm:text-2xl font-extrabold text-gilt text-center">{title}</p>
-        {caption && <p className="text-sm text-white/80 text-center">{caption}</p>}
-        <p className="text-[10px] text-white/50">上下にスワイプかタップで閉じる</p>
+      <div ref={infoRef} className="relative flex flex-col items-center gap-1 max-w-[92vw]">
+        <p className="font-display text-2xl sm:text-3xl font-extrabold text-gilt text-center leading-tight">{title}</p>
+        {lines.map((l, i) => (
+          <p key={i} className={`text-center ${i === 0 ? "text-sm text-white/85" : "text-xs text-white/60"}`}>
+            {l}
+          </p>
+        ))}
+        {multi && (
+          <p className="mt-1 text-[11px] text-white/45 tabular-nums">
+            {position!.index + 1} / {position!.count}
+          </p>
+        )}
       </div>
+      {multi && (
+        <>
+          <button type="button" aria-label="前の絵" disabled={!canGo(-1)} onClick={() => go(-1)} className={`${arrow} left-4 sm:left-6`}>
+            ‹
+          </button>
+          <button type="button" aria-label="次の絵" disabled={!canGo(1)} onClick={() => go(1)} className={`${arrow} right-4 sm:right-6`}>
+            ›
+          </button>
+        </>
+      )}
     </div>
   );
 }

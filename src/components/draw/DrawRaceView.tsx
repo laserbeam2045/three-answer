@@ -115,6 +115,7 @@ export default function DrawRaceView({ room }: { room: UseRoomResult }) {
         if (r.ok) {
           if (r.correct) {
             setHit({ prompt, guess: r.guess ?? r.guesses[0] ?? "", ai: !!r.ai, seq: Date.now() });
+            navigator.vibrate?.([40, 50, 80]);
             queuedRef.current = null;
             break;
           }
@@ -145,6 +146,8 @@ export default function DrawRaceView({ room }: { room: UseRoomResult }) {
   const isPlayer = state.draw.isPlayer;
   const myIndex = mine?.index ?? Infinity;
   const others = [...state.draw.players].filter((p) => !p.isYou).sort((a, b) => b.cleared - a.cleared);
+  /** 並べている人（参加中ならほかの人、観戦中なら全員）。拡大中は左右のスワイプでこの順に切り替える */
+  const shown = isPlayer ? others : [...state.draw.players].sort((a, b) => b.cleared - a.cleared);
   const disabled = !mine || mine.finished;
 
   const addStroke = (s: Stroke) => {
@@ -281,11 +284,11 @@ export default function DrawRaceView({ room }: { room: UseRoomResult }) {
           <p className="text-xs text-muted text-center lg:text-left">
             {isPlayer ? "ほかの人がいま描いている絵" : "みんながいま描いている絵"}
           </p>
-          {(isPlayer ? others : [...state.draw.players].sort((a, b) => b.cleared - a.cleared)).length === 0 ? (
+          {shown.length === 0 ? (
             <p className="text-sm text-muted text-center py-6">ほかに参加している人はいません</p>
           ) : (
             <ul className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {(isPlayer ? others : [...state.draw.players].sort((a, b) => b.cleared - a.cleared)).map((p) => {
+              {shown.map((p) => {
                 const e = live[p.id];
                 const showPrompt = !!e && !!e.prompt && (!isPlayer || e.index <= myIndex);
                 return (
@@ -299,7 +302,7 @@ export default function DrawRaceView({ room }: { room: UseRoomResult }) {
                     <button
                       type="button"
                       onClick={() => setZoomId(p.id)}
-                  data-zoom-key={`live-${p.id}`}
+                      data-zoom-key={`live-${p.id}`}
                       aria-label={`${p.name}さんの絵を拡大`}
                       className="aspect-square rounded-lg bg-white overflow-hidden flex items-center justify-center cursor-zoom-in"
                     >
@@ -344,17 +347,23 @@ export default function DrawRaceView({ room }: { room: UseRoomResult }) {
           const e = live[zoomId];
           if (!p) return null;
           const showPrompt = !!e && !!e.prompt && (!isPlayer || e.index <= myIndex);
+          const at = shown.findIndex((x) => x.id === zoomId);
           return (
             <PictureZoom
+              itemKey={`live-${zoomId}`}
               image={e?.image ?? null}
               title={`${p.name}さんの絵`}
-              caption={[
-                `${p.cleared}枚クリア`,
-                e ? (showPrompt ? `お題「${e.prompt}」` : `お題 ${e.index + 1}（まだ秘密）`) : "",
+              lines={[
+                [`${p.cleared}枚クリア`, e ? (showPrompt ? `お題「${e.prompt}」` : `お題 ${e.index + 1}（まだ秘密）`) : ""]
+                  .filter(Boolean)
+                  .join(" ・ "),
                 e?.image && e.guesses.length > 0 ? `AI「${e.guesses.join("」「")}」？` : "",
-              ]
-                .filter(Boolean)
-                .join(" ／ ")}
+              ].filter(Boolean)}
+              position={at >= 0 ? { index: at, count: shown.length } : undefined}
+              onNavigate={(dir) => {
+                const next = shown[at + dir];
+                if (next) setZoomId(next.id);
+              }}
               getOrigin={() => zoomOrigin(`live-${zoomId}`)}
               onClose={() => setZoomId(null)}
             />
