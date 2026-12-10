@@ -4,7 +4,7 @@ import { applyAction, createRoom, tick } from "@/lib/engine";
 import { redact } from "@/lib/redact";
 import { publicIdOf } from "@/lib/publicId";
 import { allSets, getSet } from "@/lib/sets";
-import { drawClear, drawCurrentPrompt, drawPromptToJudge, drawRanking } from "@/lib/draw/engine";
+import { drawClear, drawCurrentPrompt, drawOrder, drawPromptToJudge, drawRanking } from "@/lib/draw/engine";
 import { DRAW_PROMPTS } from "@/lib/draw/prompts";
 import { drawWinnerText } from "@/lib/draw/constants";
 import { guessDrawing, judgeDrawGuesses, matchesPromptLocally, parseImageDataUrl } from "@/lib/draw/ai";
@@ -32,6 +32,38 @@ function race(players: string[]) {
 }
 
 describe("お題", () => {
+  it("ちがうお題どうしで、表示・別の書き方が同じ読みにならない", () => {
+    const owner = new Map<string, string>();
+    for (const p of DRAW_PROMPTS) {
+      for (const f of new Set([p.display, ...(p.accept ?? [])].map(normalizeAnswer))) {
+        expect(owner.get(f) ?? p.display, `「${f}」が重なっている`).toBe(p.display);
+        owner.set(f, p.display);
+      }
+    }
+    expect(DRAW_PROMPTS.length).toBeGreaterThanOrEqual(300);
+  });
+
+  it("まだ出ていないお題から出し、出たお題は古い順にあとへ回す", () => {
+    const order = drawOrder([5, 3, 9999], Math.random);
+    expect(order).toHaveLength(DRAW_PROMPTS.length);
+    expect(new Set(order).size).toBe(DRAW_PROMPTS.length);
+    expect(order.slice(-2)).toEqual([5, 3]);
+  });
+
+  it("前のレースで出たお題は、次のレースの最初には出ない", () => {
+    const { s, run, all } = race([A]);
+    const firstOrder = s.drawRace!.order;
+    drawClear(s, A, 0, 2000);
+    drawClear(s, A, 1, 3000);
+    const end = 1000 + 180_000;
+    tick(s, presenceFor(all, end), end, getSet);
+    expect(s.drawSeenIds).toEqual(firstOrder.slice(0, 3));
+    run(A, { type: "backToLobby" }, end + 10);
+    run(HOST, { type: "start" }, end + 20);
+    expect(s.drawRace!.order.slice(0, DRAW_PROMPTS.length - 3)).not.toContain(firstOrder[0]);
+    expect(s.drawRace!.order.slice(-3)).toEqual(firstOrder.slice(0, 3));
+  });
+
   it("表示が重ならず、別の書き方も手元の照合で一致する", () => {
     const displays = DRAW_PROMPTS.map((p) => normalizeAnswer(p.display));
     expect(new Set(displays).size).toBe(displays.length);

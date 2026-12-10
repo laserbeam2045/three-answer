@@ -428,6 +428,8 @@ export interface RoomState {
   drawRace?: DrawRaceState | null;
   /** このルームでこれまでに始めたレースの数 */
   drawGames?: number;
+  /** このルームのこれまでのレースで出たお題の ID（古い順）。まだ出ていないお題から出す */
+  drawSeenIds?: number[];
 }
 
 // ---------- アクション ----------

@@ -15,6 +15,7 @@ export function normalizeDraw(state: RoomState): void {
   state.drawPlayers ??= [];
   state.drawRace ??= null;
   state.drawGames ??= 0;
+  state.drawSeenIds ??= [];
   state.settings.drawSeconds ??= DRAW_DEFAULT_SECONDS;
 }
 
@@ -62,7 +63,26 @@ export function drawCurrentPrompt(state: RoomState, token: string) {
   return id === undefined ? null : (drawPromptById(id) ?? null);
 }
 
+/** このレースで誰かが描いたお題を「出たお題」の最後に移す（次のレースでは、まだ出ていないお題から出す） */
+function rememberSeen(state: RoomState): void {
+  const race = state.drawRace;
+  if (!race) return;
+  const reached = Math.max(-1, ...Object.values(race.progress).map((p) => p.index));
+  const ids = race.order.slice(0, Math.min(race.order.length, reached + 1));
+  const set = new Set(ids);
+  state.drawSeenIds = [...(state.drawSeenIds ?? []).filter((id) => !set.has(id)), ...ids];
+}
+
+/** 出す順番: まだ出ていないお題をばらばらに並べ、そのあとに出たお題を古い順に */
+export function drawOrder(seenIds: readonly number[], random: () => number): number[] {
+  const all = new Set(DRAW_PROMPTS.map((p) => p.id));
+  const seen = seenIds.filter((id) => all.has(id));
+  const seenSet = new Set(seen);
+  return [...shuffled(DRAW_PROMPTS.map((p) => p.id).filter((id) => !seenSet.has(id)), random), ...seen];
+}
+
 function finishRace(state: RoomState, now: number): void {
+  rememberSeen(state);
   state.phase = "results";
   state.timer = null;
   const ranking = drawRanking(state).map((x) => ({
@@ -81,6 +101,7 @@ function finishRace(state: RoomState, now: number): void {
 }
 
 function resetToLobby(state: RoomState): void {
+  if (state.phase === "question") rememberSeen(state);
   state.phase = "lobby";
   state.qIndex = 0;
   state.timer = null;
@@ -123,7 +144,7 @@ export function drawStart(state: RoomState, token: string, presence: PresenceMap
   state.drawGames = (state.drawGames ?? 0) + 1;
   state.drawRace = {
     game: state.drawGames,
-    order: shuffled(DRAW_PROMPTS.map((p) => p.id), random),
+    order: drawOrder(state.drawSeenIds ?? [], random),
     progress: Object.fromEntries(players.map((t) => [t, freshProgress()])),
   };
   state.qIndex = 0;

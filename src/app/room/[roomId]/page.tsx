@@ -1,7 +1,8 @@
 "use client";
 
-import { use } from "react";
-import { useRoom } from "@/hooks/useRoom";
+import { use, useEffect, useRef, useState } from "react";
+import { useRoom, type UseRoomResult } from "@/hooks/useRoom";
+import type { Action, RedactedState } from "@/lib/types";
 import { useScrollTopOnChange } from "@/hooks/useScrollTopOnChange";
 import LobbyView from "@/components/LobbyView";
 import QuestionView from "@/components/QuestionView";
@@ -23,8 +24,42 @@ import DrawResultsView from "@/components/draw/DrawResultsView";
 
 export default function RoomPage({ params }: { params: Promise<{ roomId: string }> }) {
   const { roomId } = use(params);
-  const room = useRoom(roomId);
-  const { state, fatalError, actionError, connectionError } = room;
+  const live = useRoom(roomId);
+  const { fatalError, actionError, connectionError } = live;
+
+  // 結果画面は、ほかの人がロビーに戻しても、自分で「ロビーに戻る」を押すまで見ていられるようにする。
+  // ルームがロビーに戻ったら、最後に見ていた結果を手元に残して表示し続ける（次のゲームが始まったらそちらを出す）
+  const [kept, setKept] = useState<RedactedState | null>(null);
+  const lastResultsRef = useRef<RedactedState | null>(null);
+  const leavingRef = useRef(false);
+  useEffect(() => {
+    const s = live.state;
+    if (!s) return;
+    if (s.phase === "results") {
+      lastResultsRef.current = s;
+      leavingRef.current = false;
+    } else if (s.phase === "lobby") {
+      if (lastResultsRef.current && !leavingRef.current) setKept(lastResultsRef.current);
+      lastResultsRef.current = null;
+    } else {
+      lastResultsRef.current = null;
+      setKept(null);
+    }
+  }, [live.state]);
+
+  const send = async (action: Action) => {
+    // 結果を手元に残して見ているときの「ロビーに戻る」は、表示を切り替えるだけ（ルームはもうロビー）
+    if (action.type === "backToLobby" && kept) {
+      setKept(null);
+      return true;
+    }
+    if (action.type === "backToLobby") leavingRef.current = true;
+    const ok = await live.send(action);
+    if (!ok && action.type === "backToLobby") leavingRef.current = false;
+    return ok;
+  };
+  const room: UseRoomResult = { ...live, send, state: kept ?? live.state };
+  const state = room.state;
   // 問題の表示時や問題終了時（判定・結果画面への切り替え）は、ページ最上部へ戻す
   useScrollTopOnChange(state ? `${state.phase}:${state.qIndex}` : null);
 
@@ -54,6 +89,14 @@ export default function RoomPage({ params }: { params: Promise<{ roomId: string 
   return (
     <main className="min-h-dvh flex flex-col">
       <RoomHeader room={room} />
+      {kept && (
+        <div className="sticky top-14 z-40 mx-auto mt-2 w-[min(94vw,40rem)] rounded-lg border border-gold-3 bg-panel/95 px-3 py-2 flex items-center gap-3 shadow-lg">
+          <p className="flex-1 text-xs sm:text-sm text-ink">ほかの人はロビーに戻りました。結果を見終わったら戻ってください。</p>
+          <button type="button" onClick={() => setKept(null)} className="btn-gold shrink-0 px-3 py-1.5 text-sm">
+            ロビーへ
+          </button>
+        </div>
+      )}
       <div className="flex-1 flex flex-col">
         {state.phase === "lobby" && <LobbyView room={room} />}
         {state.mode === "bomber" ? (
