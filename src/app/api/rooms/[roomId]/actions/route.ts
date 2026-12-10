@@ -16,6 +16,7 @@ import { wikiPool } from "@/lib/wiki/pool";
 import { cleanWikiGuess, takeWikiStatsPending, wikiGuessNeedingAi } from "@/lib/wiki/engine";
 import { judgeWikiWithJev } from "@/lib/wiki/jev";
 import { loadWikiStats, recordWikiStats } from "@/lib/wiki/stats";
+import { drawAiConfigured } from "@/lib/draw/ai";
 import { redact } from "@/lib/redact";
 import { getStore, RoomNotFoundError } from "@/lib/store";
 import { storeErrorResponse } from "../../storeError";
@@ -63,6 +64,11 @@ const VALID_TYPES = new Set([
   "wikiReveal",
   "wikiGuess",
   "wikiPass",
+  "setDrawSeconds",
+  "drawJoin",
+  "drawLeave",
+  "drawKick",
+  "drawPass",
 ]);
 
 export async function POST(
@@ -100,6 +106,9 @@ export async function POST(
     const { state: current, presence } = await store.touchAndLoad(roomId, token, true, now);
     tLoad = performance.now() - t0;
     if (!current) throw new RoomNotFoundError();
+    // お絵描きレースは絵を見る AI（Claude）が使えないと遊べない
+    if (current.mode === "draw" && action.type === "start" && process.env.NODE_ENV === "production" && !drawAiConfigured())
+      throw new EngineError("AI の準備ができていません（ANTHROPIC_API_KEY が未設定です）");
 
     // ファイブボンバーの回答がローカルの照合で一致しなければ、表記ゆれを AI（Jev）で判定しておく。
     // 外部 API の待ち時間を CAS のリトライに含めないよう、書き込みの前に済ませる

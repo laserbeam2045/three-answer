@@ -32,6 +32,9 @@ import {
 } from "./wiki/constants";
 import { wikiRanking, wikiRemaining, wikiRemainingTurns, wikiRoundDifficulty, wikiTotalTurns } from "./wiki/engine";
 import { wikiTokens } from "./wiki/text";
+import type { DrawView } from "./types";
+import { DRAW_DEFAULT_SECONDS, DRAW_MAX_PLAYERS, DRAW_MIN_PLAYERS } from "./draw/constants";
+import { drawCurrentPrompt, drawRanking } from "./draw/engine";
 
 /**
  * 判定・結果画面で見せる正解の数の上限。ひみつ道具（3,000個以上）のように答えが多い問題で
@@ -91,7 +94,9 @@ export function redact(
         ? (state.mojiPlayers ?? [])
         : isWiki
           ? (state.wikiPlayers ?? [])
-          : Object.values(state.seats)
+          : state.mode === "draw"
+            ? (state.drawPlayers ?? [])
+            : Object.values(state.seats)
   );
   const spectators = Object.entries(state.clients)
     .filter(([t]) => !seatTokens.has(t))
@@ -161,6 +166,54 @@ export function redact(
     bomber: bomberView(state, presence, token, now, bomberSet, allBomberSets),
     moji: mojiView(state, presence, token, now),
     wiki: wikiView(state, presence, token, now),
+    draw: drawView(state, presence, token, now),
+  };
+}
+
+/** お絵描きレースの画面用の状態。お題は本人の今のお題だけを返す（ほかの人の進み具合は数だけ） */
+function drawView(state: RoomState, presence: PresenceMap, token: string, now: number): DrawView {
+  const nameOf = (t: string) => state.clients[t]?.name ?? "（退出した人）";
+  const players = state.drawPlayers ?? [];
+  const race = state.drawRace ?? null;
+  const progress = race?.progress ?? {};
+  const mineP = progress[token];
+  const racing = state.phase === "question" && !!race;
+  let mine: DrawView["mine"] = null;
+  if (racing && mineP && players.includes(token)) {
+    const prompt = drawCurrentPrompt(state, token);
+    mine = {
+      index: mineP.index,
+      prompt: prompt?.display ?? "",
+      cleared: mineP.cleared,
+      passes: mineP.passes,
+      finished: !prompt,
+    };
+  }
+  return {
+    players: players.map((t) => ({
+      id: publicIdOf(t),
+      name: nameOf(t),
+      active: isActive(presence[t], now),
+      isYou: t === token,
+      cleared: progress[t]?.cleared ?? 0,
+    })),
+    isPlayer: players.includes(token),
+    minPlayers: DRAW_MIN_PLAYERS,
+    maxPlayers: DRAW_MAX_PLAYERS,
+    seconds: state.settings.drawSeconds ?? DRAW_DEFAULT_SECONDS,
+    mine,
+    ranking:
+      state.phase === "results" && race
+        ? drawRanking(state).map((x) => ({
+            id: publicIdOf(x.token),
+            name: nameOf(x.token),
+            isYou: x.token === token,
+            cleared: x.cleared,
+            passes: x.passes,
+            rank: x.rank,
+          }))
+        : null,
+    game: race && (state.phase === "question" || state.phase === "results") ? race.game : null,
   };
 }
 

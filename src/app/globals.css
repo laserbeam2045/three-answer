@@ -1696,3 +1696,28 @@ body {
     opacity: 0;
   }
 }
+
+/* ---------- お絵描きレース ---------- */
+.draw-canvas {
+  box-shadow: 0 0 0 2px rgba(212, 175, 55, 0.55), 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.draw-hit {
+  background: radial-gradient(circle, rgba(255, 236, 160, 0.55), rgba(255, 215, 0, 0.15) 70%);
+  animation: draw-hit-fade 1.6s ease-out forwards;
+}
+.draw-hit-text {
+  color: #c8102e;
+  text-shadow: 0 2px 0 #fff, 0 0 18px rgba(255, 255, 255, 0.9);
+  animation: draw-hit-pop 0.5s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+@keyframes draw-hit-pop {
+  from { transform: scale(0.3) rotate(-8deg); opacity: 0; }
+  to { transform: scale(1) rotate(0); opacity: 1; }
+}
+@keyframes draw-hit-fade {
+  0%, 70% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .draw-hit, .draw-hit-text { animation: none; }
+}

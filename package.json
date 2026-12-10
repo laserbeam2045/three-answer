@@ -11,6 +11,7 @@
     "check-sources": "node tools/check-sources.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
     "@types/canvas-confetti": "^1.9.0",
     "@upstash/redis": "^1.35.0",
     "canvas-confetti": "^1.9.4",

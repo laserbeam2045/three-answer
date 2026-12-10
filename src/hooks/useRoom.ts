@@ -25,6 +25,8 @@ const POLL_TIMEOUT_MS = 3000;
 /** 操作の送信を打ち切って送り直すまでの時間と、送る回数。答えの判定（AI を含む）はふだん0.3秒以内 */
 const ACTION_TIMEOUT_MS = 4000;
 const ACTION_ATTEMPTS = 3;
+/** お絵描きレースの判定（AI が絵を見る）を打ち切るまでの時間 */
+const DRAW_TIMEOUT_MS = 15000;
 
 /** 一定時間で打ち切る fetch。たまに接続が十数秒つながらないことがあるため */
 async function fetchWithTimeout(url: string, init: RequestInit, ms: number): Promise<Response> {
@@ -56,6 +58,10 @@ export function setLocalName(name: string): void {
   localStorage.setItem(NAME_KEY, name);
 }
 
+export type DrawSubmitResult =
+  | { ok: true; guesses: string[]; correct: boolean; guess?: string | null; ai?: boolean }
+  | { ok: false; error: string; status: number };
+
 export interface UseRoomResult {
   state: RedactedState | null;
   fatalError: string | null;
@@ -63,6 +69,11 @@ export interface UseRoomResult {
   /** サーバーに接続できないときの理由（利用上限など）。つながったら null に戻る */
   connectionError: string | null;
   send: (action: Action) => Promise<boolean>;
+  /**
+   * お絵描きレース: 描いた絵を AI に見せる（image が null なら、何も描いていないことをほかの人に伝えるだけ）。
+   * 返り値は AI の答えと、当ててもらえたか。送れなかったときは error
+   */
+  drawSubmit: (index: number, image: string | null) => Promise<DrawSubmitResult>;
   /** サーバー時刻に補正した現在時刻 */
   nowServer: () => number;
   spectatorReveal: boolean;
@@ -112,6 +123,8 @@ export function useRoom(roomId: string): UseRoomResult {
         return { ...s, settings: { ...s.settings, mojiSeconds: action.seconds } };
       case "setMojiRate":
         return { ...s, settings: { ...s.settings, mojiRateMin: action.min, mojiRateMax: action.max } };
+      case "setDrawSeconds":
+        return { ...s, settings: { ...s.settings, drawSeconds: action.seconds }, draw: { ...s.draw, seconds: action.seconds } };
       case "setWikiRounds":
         return { ...s, settings: { ...s.settings, wikiRounds: action.rounds }, wiki: { ...s.wiki, rounds: action.rounds } };
       case "mojiLock":
@@ -275,7 +288,36 @@ export function useRoom(roomId: string): UseRoomResult {
     [roomId, poll, acceptState]
   );
 
+  const drawSubmit = useCallback(
+    async (index: number, image: string | null): Promise<DrawSubmitResult> => {
+      try {
+        // AI の判定を待つので、ふつうの操作より長めに待つ（送り直しはしない。次に指を離したときに送り直される）
+        const res = await fetchWithTimeout(
+          `/api/rooms/${roomId}/draw`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: tokenRef.current, index, image }),
+          },
+          DRAW_TIMEOUT_MS
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          state?: RedactedState;
+          serverNow?: number;
+          result?: { guesses: string[]; correct: boolean; guess?: string | null; ai?: boolean };
+        };
+        if (!res.ok || !data.result) return { ok: false, error: data.error ?? "AI に絵を見せられませんでした", status: res.status };
+        if (data.state && data.serverNow) acceptState(data.state, data.serverNow);
+        return { ok: true, ...data.result };
+      } catch {
+        return { ok: false, error: "通信エラーが発生しました", status: 0 };
+      }
+    },
+    [roomId, acceptState]
+  );
+
   const nowServer = useCallback(() => Date.now() + offsetRef.current, []);
 
-  return { state, fatalError, actionError, connectionError, send, nowServer, spectatorReveal, setSpectatorReveal };
+  return { state, fatalError, actionError, connectionError, send, drawSubmit, nowServer, spectatorReveal, setSpectatorReveal };
 }

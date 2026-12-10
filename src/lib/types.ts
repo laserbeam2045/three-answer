@@ -100,7 +100,38 @@ export interface BomberSet {
 
 // ---------- ルーム状態 ----------
 
-export type GameMode = "three" | "bomber" | "moji" | "wiki";
+export type GameMode = "three" | "bomber" | "moji" | "wiki" | "draw";
+
+// ---------- お絵描きレース（全員に同じお題を順に出し、AI に当ててもらえた絵の数を競う） ----------
+
+/** お絵描きレースのお題（src/lib/draw/prompts.ts） */
+export interface DrawPrompt {
+  id: number;
+  /** 画面に出すお題 */
+  display: string;
+  /** AI の答えとして正解にする別の書き方（表記ゆれは、これと手元の照合で拾えなければ Jev で判定する） */
+  accept?: string[];
+}
+
+export interface DrawProgress {
+  /** 今描いているお題の、DrawRaceState.order での位置 */
+  index: number;
+  /** AI に当ててもらえた数 */
+  cleared: number;
+  /** パスした数 */
+  passes: number;
+  /** 最後に当ててもらえた時刻（同じ数なら早く達した人が上） */
+  lastClearAt: number | null;
+}
+
+export interface DrawRaceState {
+  /** このルームで何回目のレースか（描いた絵の保存場所を分けるのに使う） */
+  game: number;
+  /** 出すお題の ID の並び（全員共通。各自この順に進む） */
+  order: number[];
+  /** 参加者ごとの進み具合（途中で抜けた人の記録も残す） */
+  progress: Record<string, DrawProgress>;
+}
 
 // ---------- 黒ひげWiki一発（Wikipedia の記事を、リンクを1つずつ公開して当てる） ----------
 
@@ -322,7 +353,7 @@ export interface GameRecord {
   total: number;
   finishedAt: number;
   /** 黒ひげWiki一発の最終順位（得点の高い順） */
-  ranking?: { name: string; score: number }[];
+  ranking?: { name: string; score: number; rank?: number }[];
 }
 
 export interface RoomSettings {
@@ -333,6 +364,8 @@ export interface RoomSettings {
   mojiRateMax?: number;
   /** 黒ひげWiki一発で、1人が刺される側になる回数（1〜3） */
   wikiRounds?: number;
+  /** お絵描きレースの制限時間（秒） */
+  drawSeconds?: number;
 }
 
 export interface RoomState {
@@ -389,6 +422,12 @@ export interface RoomState {
   wikiAskedIds?: number[];
   /** wikiResults のうち、記事の難しさの記録（WikiStats）に書き込み済みの数 */
   wikiStatsDone?: number;
+  /** お絵描きレースの参加者（参加順） */
+  drawPlayers?: string[];
+  /** 進行中・結果表示中のレース */
+  drawRace?: DrawRaceState | null;
+  /** このルームでこれまでに始めたレースの数 */
+  drawGames?: number;
 }
 
 // ---------- アクション ----------
@@ -433,7 +472,13 @@ export type Action =
   /** 刺される側: 記事名を答える */
   | { type: "wikiGuess"; text: string }
   /** 刺される側: 答えずに次の公開を待つ */
-  | { type: "wikiPass" };
+  | { type: "wikiPass" }
+  | { type: "setDrawSeconds"; seconds: number }
+  | { type: "drawJoin" }
+  | { type: "drawLeave" }
+  | { type: "drawKick"; id: string }
+  /** 今のお題をパスする（index: 今描いているお題の位置。二重に押しても2つ飛ばないように） */
+  | { type: "drawPass"; index: number };
 
 // ---------- クライアントに返す状態（redact済み） ----------
 
@@ -495,6 +540,47 @@ export interface RedactedState {
   bomber: BomberView;
   moji: MojiView;
   wiki: WikiView;
+  draw: DrawView;
+}
+
+// ---------- お絵描きレースのクライアント向け状態 ----------
+
+export interface DrawView {
+  /** 参加者と、当ててもらえた数（レース中も数だけは全員に見せる。絵は結果画面まで見せない） */
+  players: { id: string; name: string; active: boolean; isYou: boolean; cleared: number }[];
+  isPlayer: boolean;
+  minPlayers: number;
+  maxPlayers: number;
+  /** 制限時間（秒） */
+  seconds: number;
+  /** questionフェーズ中、参加者本人だけ。今描くお題 */
+  mine: {
+    index: number;
+    prompt: string;
+    cleared: number;
+    passes: number;
+    /** お題をすべて描き終えた */
+    finished: boolean;
+  } | null;
+  /** resultsフェーズ中のみ。当ててもらえた数の多い順 */
+  ranking: { id: string; name: string; isYou: boolean; cleared: number; passes: number; rank: number }[] | null;
+  /** 描いた絵を読み出すときのレース番号（questionフェーズ・resultsフェーズ） */
+  game: number | null;
+}
+
+/** 結果画面で見せる、当ててもらえた絵 */
+export interface DrawnPicture {
+  /** 描いた人の公開 ID */
+  id: string;
+  /** お題の位置 */
+  index: number;
+  prompt: string;
+  /** 当てた AI の答え */
+  guess: string;
+  /** Jev の表記ゆれ判定で正解になった */
+  ai?: boolean;
+  /** data:image/png;base64,... */
+  image: string;
 }
 
 // ---------- 黒ひげWiki一発のクライアント向け状態 ----------
