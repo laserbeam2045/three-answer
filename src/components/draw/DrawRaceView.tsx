@@ -5,6 +5,7 @@ import TimerBar from "@/components/TimerBar";
 import type { UseRoomResult } from "@/hooks/useRoom";
 import { DRAW_LIVE_POLL_MS, DRAW_MIN_INTERVAL_MS } from "@/lib/draw/constants";
 import DrawCanvas, { strokesToDataUrl, type Stroke } from "./DrawCanvas";
+import PictureZoom from "./PictureZoom";
 
 interface LiveEntry {
   id: string;
@@ -54,6 +55,14 @@ export default function DrawRaceView({ room }: { room: UseRoomResult }) {
   const mine = state?.draw.mine ?? null;
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [verdict, setVerdict] = useState<Verdict>(null);
+  /** 拡大して見ている人の公開 ID（拡大中も絵は描き足されるたびに変わる） */
+  const [zoomId, setZoomId] = useState<string | null>(null);
+
+  // 描いている途中に文字が選択されたり、長押しのメニューが出たりしないよう、レース中は画面全体の文字選択を止める
+  useEffect(() => {
+    document.body.classList.add("draw-racing");
+    return () => document.body.classList.remove("draw-racing");
+  }, []);
   const [hit, setHit] = useState<{ prompt: string; guess: string; ai: boolean; seq: number } | null>(null);
   const live = useLiveDrawings(state?.roomId ?? "", state?.draw.game ?? null);
 
@@ -172,15 +181,20 @@ export default function DrawRaceView({ room }: { room: UseRoomResult }) {
             const e = live[p.id];
             return (
               <li key={p.id} className="shrink-0 w-[4.5rem] flex flex-col gap-0.5">
-                <div className="relative w-full aspect-square rounded-md bg-white overflow-hidden flex items-center justify-center">
+                <button
+                  type="button"
+                  onClick={() => setZoomId(p.id)}
+                  aria-label={`${p.name}さんの絵を拡大`}
+                  className="relative w-full aspect-square rounded-md bg-white overflow-hidden flex items-center justify-center"
+                >
                   {e?.image ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={e.image} alt={`${p.name}さんの絵`} className="w-full h-full object-contain" />
+                    <img src={e.image} alt={`${p.name}さんの絵`} className="w-full h-full object-contain" draggable={false} />
                   ) : (
                     <span className="text-[9px] text-neutral-400">まだ</span>
                   )}
                   <span className="absolute top-0 right-0 px-1 rounded-bl-md bg-black/70 text-gold-2 text-[10px] font-extrabold tabular-nums">{p.cleared}</span>
-                </div>
+                </button>
                 <span className="text-[10px] text-center truncate">{p.name}</span>
               </li>
             );
@@ -281,14 +295,19 @@ export default function DrawRaceView({ room }: { room: UseRoomResult }) {
                       <span className="shrink-0 font-display font-extrabold text-gold-2 tabular-nums text-sm">{p.cleared}</span>
                       <span className="shrink-0 text-[10px] text-muted">枚</span>
                     </div>
-                    <div className="aspect-square rounded-lg bg-white overflow-hidden flex items-center justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setZoomId(p.id)}
+                      aria-label={`${p.name}さんの絵を拡大`}
+                      className="aspect-square rounded-lg bg-white overflow-hidden flex items-center justify-center cursor-zoom-in"
+                    >
                       {e?.image ? (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={e.image} alt={`${p.name}さんの絵`} className="w-full h-full object-contain" />
+                        <img src={e.image} alt={`${p.name}さんの絵`} className="w-full h-full object-contain" draggable={false} />
                       ) : (
                         <span className="text-[11px] text-neutral-400">まだ描いていません</span>
                       )}
-                    </div>
+                    </button>
                     <p className="text-[10px] text-muted truncate px-0.5 min-h-[1.2em]">
                       {e ? (showPrompt ? `お題「${e.prompt}」` : `お題 ${e.index + 1}（まだ秘密）`) : ""}
                       {e?.image && e.guesses.length > 0 && ` ／ AI「${e.guesses[0]}」？`}
@@ -316,6 +335,28 @@ export default function DrawRaceView({ room }: { room: UseRoomResult }) {
           </div>
         </section>
       </div>
+
+      {zoomId &&
+        (() => {
+          const p = state.draw.players.find((x) => x.id === zoomId);
+          const e = live[zoomId];
+          if (!p) return null;
+          const showPrompt = !!e && !!e.prompt && (!isPlayer || e.index <= myIndex);
+          return (
+            <PictureZoom
+              image={e?.image ?? null}
+              title={`${p.name}さんの絵`}
+              caption={[
+                `${p.cleared}枚クリア`,
+                e ? (showPrompt ? `お題「${e.prompt}」` : `お題 ${e.index + 1}（まだ秘密）`) : "",
+                e?.image && e.guesses.length > 0 ? `AI「${e.guesses.join("」「")}」？` : "",
+              ]
+                .filter(Boolean)
+                .join(" ／ ")}
+              onClose={() => setZoomId(null)}
+            />
+          );
+        })()}
     </div>
   );
 }

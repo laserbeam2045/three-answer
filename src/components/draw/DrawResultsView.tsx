@@ -6,6 +6,7 @@ import MyStats from "@/components/MyStats";
 import OrnateTitle from "@/components/OrnateTitle";
 import type { UseRoomResult } from "@/hooks/useRoom";
 import type { DrawnPicture } from "@/lib/types";
+import PictureZoom from "./PictureZoom";
 
 const MEDALS = ["🥇", "🥈", "🥉"];
 
@@ -14,6 +15,7 @@ export default function DrawResultsView({ room }: { room: UseRoomResult }) {
   const { state, send } = room;
   const [busy, setBusy] = useState(false);
   const [pictures, setPictures] = useState<DrawnPicture[] | null>(null);
+  const [zoom, setZoom] = useState<{ picture: DrawnPicture; name: string } | null>(null);
   const roomId = state?.roomId;
   const game = state?.draw.game ?? null;
 
@@ -88,6 +90,7 @@ export default function DrawResultsView({ room }: { room: UseRoomResult }) {
 
       <section>
         <OrnateTitle className="mb-3">当ててもらえた絵</OrnateTitle>
+        {pictures !== null && pictures.length > 0 && <p className="text-xs text-muted text-center -mt-1 mb-3">絵をタップすると大きく見られます</p>}
         {pictures === null ? (
           <p className="text-center text-muted text-sm animate-pulse">絵を読み込んでいます…</p>
         ) : pictures.length === 0 ? (
@@ -107,10 +110,15 @@ export default function DrawResultsView({ room }: { room: UseRoomResult }) {
                   <ul className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                     {mine.map((p) => (
                       <li key={`${p.id}-${p.index}`} className="slot p-1 flex flex-col gap-1 min-w-0">
-                        <div className="aspect-square rounded-md bg-white overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => setZoom({ picture: p, name: r.name })}
+                          className="block aspect-square rounded-md bg-white overflow-hidden cursor-zoom-in"
+                          aria-label={`${r.name}さんの「${p.prompt}」を拡大`}
+                        >
                           {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={p.image} alt={p.prompt} className="w-full h-full object-contain" loading="lazy" />
-                        </div>
+                          <img src={p.image} alt={p.prompt} className="w-full h-full object-contain" loading="lazy" draggable={false} />
+                        </button>
                         <p className="text-xs font-bold text-center truncate">{p.prompt}</p>
                         <p className="text-[10px] text-muted text-center truncate -mt-1">
                           AI「{p.guess}」{p.ai && "（AI判定）"}
@@ -130,6 +138,15 @@ export default function DrawResultsView({ room }: { room: UseRoomResult }) {
         </button>
         {!canBack && <p className="text-xs text-muted">観戦者はロビーに戻す操作はできません</p>}
       </section>
+
+      {zoom && (
+        <PictureZoom
+          image={zoom.picture.image}
+          title={`「${zoom.picture.prompt}」`}
+          caption={`${zoom.name}さんの絵 ／ AI「${zoom.picture.guess}」${zoom.picture.ai ? "（AI判定）" : ""}`}
+          onClose={() => setZoom(null)}
+        />
+      )}
     </div>
   );
 }

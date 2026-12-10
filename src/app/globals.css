@@ -1721,3 +1721,17 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .draw-hit, .draw-hit-text { animation: none; }
 }
+
+/* レース中は文字選択・長押しメニュー・画像のドラッグを止める（描いている途中に邪魔をしない） */
+body.draw-racing,
+body.draw-racing * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+body.draw-racing button {
+  touch-action: manipulation;
+}
+.draw-zoom img {
+  -webkit-user-drag: none;
+}
