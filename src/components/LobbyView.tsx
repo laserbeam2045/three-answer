@@ -15,6 +15,9 @@ import WikiRulesContent from "@/components/wiki/WikiRulesContent";
 import DrawPlayersPanel from "@/components/draw/DrawPlayersPanel";
 import DrawRulesContent from "@/components/draw/DrawRulesContent";
 import { DRAW_MAX_PLAYERS, drawWinnerText } from "@/lib/draw/constants";
+import ShiriPlayersPanel from "@/components/shiri/ShiriPlayersPanel";
+import ShiriRulesContent from "@/components/shiri/ShiriRulesContent";
+import { SHIRI_MAX_PLAYERS, SHIRI_MIN_PLAYERS, shiriResultText } from "@/lib/shiri/constants";
 import { WIKI_MAX_PLAYERS, WIKI_MIN_PLAYERS, wikiWinnerText } from "@/lib/wiki/constants";
 import { MOJI_DEFAULT_RATE_MAX, MOJI_DEFAULT_RATE_MIN, MOJI_DEFAULT_SECONDS, MOJI_MAX_PLAYERS, MOJI_MIN_PLAYERS, MOJI_SECONDS_OPTIONS } from "@/lib/moji/engine";
 import { BOMBER_MAX_PLAYERS, BOMBER_SECONDS_PER_ANSWER_OPTIONS, BOMBER_SLOTS } from "@/lib/bomber/match";
@@ -34,6 +37,7 @@ const MODES: { mode: GameMode; title: string; desc: string }[] = [
   { mode: "moji", title: "ひと文字リーグ", desc: `${MOJI_MIN_PLAYERS}〜${MOJI_MAX_PLAYERS}人で1文字ずつ答えをつくる協力クイズ` },
   { mode: "wiki", title: "黒ひげWiki一発", desc: `${WIKI_MIN_PLAYERS}〜${WIKI_MAX_PLAYERS}人で、黒塗りの記事のリンクを1つずつ開けていく` },
   { mode: "draw", title: "お絵描きレース", desc: `1〜${DRAW_MAX_PLAYERS}人で、AI に当ててもらえる絵を時間内に何枚描けるか競う` },
+  { mode: "shiri", title: "絵しりとり", desc: `${SHIRI_MIN_PLAYERS}〜${SHIRI_MAX_PLAYERS}人で、前の人の絵だけを見てしりとりをつなぐ` },
 ];
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
@@ -94,10 +98,17 @@ export default function LobbyView({ room }: { room: UseRoomResult }) {
   const isMoji = state.mode === "moji";
   const isWiki = state.mode === "wiki";
   const isDraw = state.mode === "draw";
+  const isShiri = state.mode === "shiri";
 
   // ---- 開始条件 ----
   const startReasons: string[] = [];
-  if (isDraw) {
+  if (isShiri) {
+    if (state.shiri.players.length < SHIRI_MIN_PLAYERS) startReasons.push(`参加者が${SHIRI_MIN_PLAYERS}人以上必要です`);
+    const inactive = state.shiri.players.filter((p) => !p.active);
+    if (inactive.length > 0) {
+      startReasons.push(`${inactive.map((p) => p.name).join("・")}さんが席を離れています`);
+    }
+  } else if (isDraw) {
     if (state.draw.players.length === 0) startReasons.push("参加者がいません");
     const inactive = state.draw.players.filter((p) => !p.active);
     if (inactive.length > 0) {
@@ -140,13 +151,13 @@ export default function LobbyView({ room }: { room: UseRoomResult }) {
       );
     }
   }
-  if (!isMoji && !isWiki && !isDraw && !state.setId) {
+  if (!isMoji && !isWiki && !isDraw && !isShiri && !state.setId) {
     startReasons.push("問題セットを選択してください");
   }
   const canStart = startReasons.length === 0;
 
   const titleOf = (setId: string) =>
-    setId === "moji" ? "ひと文字リーグ" : setId === "wiki" ? "黒ひげWiki一発" : setId === "draw" ? "お絵描きレース" : [...state.setMeta, ...state.bomber.setMeta].find((m) => m.id === setId)?.title ?? setId;
+    setId === "moji" ? "ひと文字リーグ" : setId === "wiki" ? "黒ひげWiki一発" : setId === "draw" ? "お絵描きレース" : setId === "shiri" ? "絵しりとり" : [...state.setMeta, ...state.bomber.setMeta].find((m) => m.id === setId)?.title ?? setId;
   const setMeta = isBomber ? state.bomber.setMeta : state.setMeta;
   const secondsOptions = isMoji ? MOJI_SECONDS_OPTIONS : isBomber ? BOMBER_SECONDS_PER_ANSWER_OPTIONS : SECONDS_OPTIONS;
   const currentSeconds = isMoji
@@ -245,6 +256,7 @@ export default function LobbyView({ room }: { room: UseRoomResult }) {
       {isMoji && <MojiRatePanel room={room} />}
       {isWiki && <WikiPlayersPanel room={room} />}
       {isDraw && <DrawPlayersPanel room={room} />}
+      {isShiri && <ShiriPlayersPanel room={room} />}
 
       {/* 3. 席パネル */}
       {state.mode === "three" && (
@@ -321,7 +333,7 @@ export default function LobbyView({ room }: { room: UseRoomResult }) {
         ) : (
           <div className="flex flex-wrap gap-2">
             {state.spectators.map((sp, i) => {
-              const youAreSpectator = isDraw ? !state.draw.isPlayer : isWiki ? !state.wiki.isPlayer : isMoji ? !state.moji.isPlayer : isBomber ? !state.bomber.isPlayer : state.you.role === null;
+              const youAreSpectator = isShiri ? !state.shiri.isPlayer : isDraw ? !state.draw.isPlayer : isWiki ? !state.wiki.isPlayer : isMoji ? !state.moji.isPlayer : isBomber ? !state.bomber.isPlayer : state.you.role === null;
               const markYou = youAreSpectator && !youChipMarked && sp.name === state.you.name;
               if (markYou) youChipMarked = true;
               return (
@@ -349,7 +361,7 @@ export default function LobbyView({ room }: { room: UseRoomResult }) {
       </section>
 
       {/* 5. 問題セット選択（ルーム作成者のみ操作可）。ひと文字リーグは人数に合わせて自動で選ぶのでセットは無い */}
-      {!isMoji && !isWiki && !isDraw && (
+      {!isMoji && !isWiki && !isDraw && !isShiri && (
       <section className="ornate-2 p-3 sm:p-5">
         <SectionTitle>問題セット</SectionTitle>
         <HostOnlyNote show={!state.you.isHost} />
@@ -400,7 +412,7 @@ export default function LobbyView({ room }: { room: UseRoomResult }) {
       )}
 
       {/* 6. 制限時間設定（ルーム作成者のみ操作可）。黒ひげWiki一発は持ち時間が決まっている */}
-      {!isWiki && !isDraw && (
+      {!isWiki && !isDraw && !isShiri && (
       <section className="ornate-2 p-3 sm:p-5">
         <SectionTitle>{isBomber ? "制限時間（答え1つあたり）" : "解答時間（1問あたり）"}</SectionTitle>
         <HostOnlyNote show={!state.you.isHost} />
@@ -487,8 +499,10 @@ export default function LobbyView({ room }: { room: UseRoomResult }) {
                 className="slot flex items-center justify-between gap-2 text-sm px-3 py-2"
               >
                 <span className="text-ink truncate">{titleOf(rec.setId)}</span>
-                {rec.mode === "wiki" || rec.mode === "draw" ? (
-                  <span className="shrink-0 font-bold text-gold truncate max-w-[60%]">{rec.mode === "draw" ? drawWinnerText(rec) : wikiWinnerText(rec)}</span>
+                {rec.mode === "wiki" || rec.mode === "draw" || rec.mode === "shiri" ? (
+                  <span className="shrink-0 font-bold text-gold truncate max-w-[60%]">
+                    {rec.mode === "shiri" ? shiriResultText(rec) : rec.mode === "draw" ? drawWinnerText(rec) : wikiWinnerText(rec)}
+                  </span>
                 ) : (
                 <span className="shrink-0 font-bold text-gold">
                   {rec.score}
@@ -509,7 +523,7 @@ export default function LobbyView({ room }: { room: UseRoomResult }) {
             はじめての方へ ── ルールを見る
           </summary>
           <div className="px-4 sm:px-5 pb-5">
-            {isDraw ? <DrawRulesContent /> : isWiki ? <WikiRulesContent /> : isMoji ? <MojiRulesContent /> : isBomber ? <BomberRulesContent /> : <RulesContent />}
+            {isShiri ? <ShiriRulesContent /> : isDraw ? <DrawRulesContent /> : isWiki ? <WikiRulesContent /> : isMoji ? <MojiRulesContent /> : isBomber ? <BomberRulesContent /> : <RulesContent />}
           </div>
         </details>
       </section>

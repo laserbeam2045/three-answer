@@ -69,6 +69,12 @@ const VALID_TYPES = new Set([
   "drawLeave",
   "drawKick",
   "drawPass",
+  "setShiriSeconds",
+  "setShiriLaps",
+  "shiriJoin",
+  "shiriLeave",
+  "shiriKick",
+  "shiriPass",
 ]);
 
 export async function POST(

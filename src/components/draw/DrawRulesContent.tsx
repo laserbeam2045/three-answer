@@ -29,6 +29,7 @@ export default function DrawRulesContent() {
           答えがお題と同じなら正解です。「子猫」「ネコ」のような言い方・書き方の違いも AI（Jev）が判定して正解にします。
         </p>
         <p>どうしても当ててもらえないお題は「パス」で飛ばせます（パスは数に入りません）。</p>
+        <p>絵の中に文字（ひらがな・カタカナ・漢字・英字など）を書くと、AI が当てても認められません。</p>
         <p className="text-muted text-xs">ほかの人がいま描いている絵も見られます。まだ自分が着いていないお題名は隠れます。</p>
       </RuleSection>
       <RuleSection title="結果">

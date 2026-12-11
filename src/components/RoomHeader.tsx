@@ -87,7 +87,19 @@ export default function RoomHeader({ room }: { room: UseRoomResult }) {
             {inGame && state.mode === "draw" && (
               <span className="font-display font-extrabold text-gold text-sm sm:text-lg tracking-widest whitespace-nowrap">お絵描きレース</span>
             )}
-            {inGame && state.mode !== "draw" && (
+            {inGame && state.mode === "shiri" && (
+              <span className="font-display font-extrabold text-gold text-sm sm:text-lg tracking-widest whitespace-nowrap">
+                {state.phase === "question" ? (
+                  <>
+                    {Math.min(state.shiri.turn + 1, state.shiri.totalTurns)}枚目
+                    <span className="text-muted text-xs sm:text-sm font-normal font-sans"> / {state.shiri.totalTurns}</span>
+                  </>
+                ) : (
+                  "絵しりとり"
+                )}
+              </span>
+            )}
+            {inGame && state.mode !== "draw" && state.mode !== "shiri" && (
               <span className="font-display font-extrabold text-gold text-sm sm:text-lg tracking-widest whitespace-nowrap">
                 第{state.mode === "wiki" ? Math.min(state.qIndex + 1, state.questionCount) : state.mode === "moji" ? Math.min(state.moji.doneCount + (state.phase === "question" ? 1 : 0), state.moji.gameLength) : state.qIndex + 1}問
                 <span className="text-muted text-xs sm:text-sm font-normal font-sans"> / {state.questionCount}</span>

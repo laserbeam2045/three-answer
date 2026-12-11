@@ -100,7 +100,34 @@ export interface BomberSet {
 
 // ---------- ルーム状態 ----------
 
-export type GameMode = "three" | "bomber" | "moji" | "wiki" | "draw";
+export type GameMode = "three" | "bomber" | "moji" | "wiki" | "draw" | "shiri";
+
+// ---------- 絵しりとり（順番に絵を描いてしりとりをつなぎ、最後に答え合わせする協力ゲーム） ----------
+
+export interface ShiriTurn {
+  /** 描いた人のトークン */
+  drawer: string;
+  /** 描いた人の名前（抜けた人も結果に出せるよう、描いた時点の名前を残す） */
+  name: string;
+  /** 描いたもの（本人が入力した言葉）。時間切れ・パスなら null */
+  word: string | null;
+  /** 絵を見た AI の答え（結果画面のおまけ。聞けなかったときは null） */
+  guess: string | null;
+  at: number;
+}
+
+export interface ShiriGameState {
+  /** このルームで何回目のゲームか（絵の保存場所を分けるのに使う） */
+  game: number;
+  /** 描く順番（参加者のトークン。抜けた人は外す） */
+  order: string[];
+  /** order のうち、今描いている人の位置 */
+  pos: number;
+  /** 終わった手番（時間切れ・パスも含む） */
+  turns: ShiriTurn[];
+  /** 全部で何手か（開始時の人数 × 1人あたりの回数） */
+  totalTurns: number;
+}
 
 // ---------- お絵描きレース（全員に同じお題を順に出し、AI に当ててもらえた絵の数を競う） ----------
 
@@ -366,6 +393,10 @@ export interface RoomSettings {
   wikiRounds?: number;
   /** お絵描きレースの制限時間（秒） */
   drawSeconds?: number;
+  /** 絵しりとりの1手の制限時間（秒） */
+  shiriSeconds?: number;
+  /** 絵しりとりで、1人が描く回数 */
+  shiriLaps?: number;
 }
 
 export interface RoomState {
@@ -430,6 +461,12 @@ export interface RoomState {
   drawGames?: number;
   /** このルームのこれまでのレースで出たお題の ID（古い順）。まだ出ていないお題から出す */
   drawSeenIds?: number[];
+  /** 絵しりとりの参加者（参加順） */
+  shiriPlayers?: string[];
+  /** 進行中・結果表示中の絵しりとり */
+  shiriGame?: ShiriGameState | null;
+  /** このルームでこれまでに始めた絵しりとりの数 */
+  shiriGames?: number;
 }
 
 // ---------- アクション ----------
@@ -480,7 +517,14 @@ export type Action =
   | { type: "drawLeave" }
   | { type: "drawKick"; id: string }
   /** 今のお題をパスする（index: 今描いているお題の位置。二重に押しても2つ飛ばないように） */
-  | { type: "drawPass"; index: number };
+  | { type: "drawPass"; index: number }
+  | { type: "setShiriSeconds"; seconds: number }
+  | { type: "setShiriLaps"; laps: number }
+  | { type: "shiriJoin" }
+  | { type: "shiriLeave" }
+  | { type: "shiriKick"; id: string }
+  /** 描く番の人: 描かずに次の人へ回す（turn: 今の手番。二重に押しても2つ飛ばないように） */
+  | { type: "shiriPass"; turn: number };
 
 // ---------- クライアントに返す状態（redact済み） ----------
 
@@ -543,6 +587,62 @@ export interface RedactedState {
   moji: MojiView;
   wiki: WikiView;
   draw: DrawView;
+  shiri: ShiriView;
+}
+
+// ---------- 絵しりとりのクライアント向け状態 ----------
+
+export interface ShiriView {
+  players: { id: string; name: string; active: boolean; isYou: boolean }[];
+  isPlayer: boolean;
+  minPlayers: number;
+  maxPlayers: number;
+  /** 1手の制限時間（秒） */
+  seconds: number;
+  /** 1人が描く回数 */
+  laps: number;
+  /** 絵を読み出すときのゲーム番号（questionフェーズ・resultsフェーズ） */
+  game: number | null;
+  /** 最初の言葉（「しりとり」） */
+  startWord: string;
+  /** questionフェーズ中: 今の手番（0 始まり）と全部の手数 */
+  turn: number;
+  totalTurns: number;
+  /** questionフェーズ中: 今描いている人 */
+  drawer: { id: string; name: string; isYou: boolean } | null;
+  /** questionフェーズ中: これから描く人（今描いている人の次から、最大5人） */
+  upcoming: { id: string; name: string; isYou: boolean }[];
+  /** これまでの手番の、絵がある手番の数（増えたら前の絵を読み直す） */
+  pictures: number;
+  /** questionフェーズ中: 終わった手番（言葉は結果まで隠す） */
+  history: { turn: number; name: string; skipped: boolean }[];
+  /** resultsフェーズ中のみ: しりとりのつながり */
+  chain: ShiriChainItem[] | null;
+  /** resultsフェーズ中のみ: つながった数と、つなぎ目の数 */
+  score: { linked: number; links: number } | null;
+}
+
+export interface ShiriChainItem {
+  turn: number;
+  /** 描いた人の公開 ID */
+  id: string;
+  name: string;
+  isYou: boolean;
+  /** 描いたもの（時間切れ・パスなら null） */
+  word: string | null;
+  guess: string | null;
+  /** この言葉が前の言葉（最初は「しりとり」）から正しくつながったか（時間切れ・パスは null） */
+  linked: boolean | null;
+  /** つなぎ目の文字（前の言葉の最後の文字と、この言葉の最初の文字） */
+  from: string | null;
+  to: string | null;
+}
+
+/** 絵しりとりの絵（turn: 手番） */
+export interface ShiriPicture {
+  turn: number;
+  /** data:image/png;base64,... */
+  image: string;
 }
 
 // ---------- お絵描きレースのクライアント向け状態 ----------

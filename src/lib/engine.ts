@@ -73,6 +73,19 @@ import {
   setDrawSeconds,
 } from "./draw/engine";
 import { DRAW_DEFAULT_SECONDS } from "./draw/constants";
+import {
+  normalizeShiri,
+  setShiriLaps,
+  setShiriSeconds,
+  shiriBackToLobby,
+  shiriJoin,
+  shiriKick,
+  shiriLeave,
+  shiriPass,
+  shiriStart,
+  shiriTick,
+} from "./shiri/engine";
+import { SHIRI_DEFAULT_LAPS, SHIRI_DEFAULT_SECONDS } from "./shiri/constants";
 
 export { EngineError };
 
@@ -112,6 +125,8 @@ export function createRoom(
       mojiSeconds: MOJI_DEFAULT_SECONDS,
       wikiRounds: WIKI_DEFAULT_ROUNDS,
       drawSeconds: DRAW_DEFAULT_SECONDS,
+      shiriSeconds: SHIRI_DEFAULT_SECONDS,
+      shiriLaps: SHIRI_DEFAULT_LAPS,
     },
     mode: "three",
     bomberPlayers: [],
@@ -134,6 +149,9 @@ export function createRoom(
     drawPlayers: [],
     drawRace: null,
     drawGames: 0,
+    shiriPlayers: [],
+    shiriGame: null,
+    shiriGames: 0,
   };
 }
 
@@ -153,6 +171,7 @@ export function normalizeRoom(state: RoomState): void {
   normalizeMoji(state);
   normalizeWiki(state);
   normalizeDraw(state);
+  normalizeShiri(state);
 }
 
 export function roleOf(state: RoomState, token: string): Role | null {
@@ -183,6 +202,7 @@ export function tick(
   if (state.mode === "moji") return mojiTick(state, presence, now);
   if (state.mode === "wiki") return wikiTick(state, presence, now);
   if (state.mode === "draw") return drawTick(state, presence, now);
+  if (state.mode === "shiri") return shiriTick(state, presence, now);
 
   let changed = false;
 
@@ -267,6 +287,7 @@ export function applyAction(
   const moji = state.mode === "moji";
   const wiki = state.mode === "wiki";
   const draw = state.mode === "draw";
+  const shiri = state.mode === "shiri";
 
   if (state.mode !== "three" && (action.type === "select" || action.type === "lock" || action.type === "unlock"))
     throw new EngineError("このモードでは使えない操作です");
@@ -301,6 +322,16 @@ export function applyAction(
       action.type === "setDrawSeconds")
   )
     throw new EngineError("お絵描きレースのモードではありません");
+  if (
+    !shiri &&
+    (action.type === "shiriJoin" ||
+      action.type === "shiriLeave" ||
+      action.type === "shiriKick" ||
+      action.type === "shiriPass" ||
+      action.type === "setShiriSeconds" ||
+      action.type === "setShiriLaps")
+  )
+    throw new EngineError("絵しりとりのモードではありません");
   if (
     !bomber &&
     (action.type === "bomberJoin" ||
@@ -372,6 +403,7 @@ export function applyAction(
       if (moji) return mojiStart(state, token, presence, now, mojiPool);
       if (wiki) return wikiStart(state, token, presence, now, wikiPool, wikiStats);
       if (draw) return drawStart(state, token, presence, now);
+      if (shiri) return shiriStart(state, token, presence, now);
       if (state.phase !== "lobby") throw new EngineError("すでに開始しています");
       if (token !== state.hostToken)
         throw new EngineError("ルーム作成者のみゲームを開始できます");
@@ -427,6 +459,7 @@ export function applyAction(
       if (moji) return mojiNext(state, token, now, mojiPool);
       if (wiki) return wikiNext(state, token, now, wikiPool, wikiStats);
       if (draw) throw new EngineError("お絵描きレースでは使えない操作です");
+      if (shiri) throw new EngineError("絵しりとりでは使えない操作です");
       if (state.phase !== "judging") throw new EngineError("判定フェーズではありません");
       if (token !== state.hostToken)
         throw new EngineError("次へ進めるのはルーム作成者のみです");
@@ -453,6 +486,7 @@ export function applyAction(
       if (moji) return mojiBackToLobby(state, token);
       if (wiki) return wikiBackToLobby(state, token);
       if (draw) return drawBackToLobby(state, token);
+      if (shiri) return shiriBackToLobby(state, token);
       if (state.phase !== "results") throw new EngineError("結果フェーズではありません");
       if (role === null && token !== state.hostToken)
         throw new EngineError("着席者またはホストのみ操作できます");
@@ -472,7 +506,7 @@ export function applyAction(
       if (state.phase !== "lobby") throw new EngineError("ロビーでのみ変更できます");
       if (token !== state.hostToken)
         throw new EngineError("ゲームの種類はルーム作成者のみ選べます");
-      if (action.mode !== "three" && action.mode !== "bomber" && action.mode !== "moji" && action.mode !== "wiki" && action.mode !== "draw")
+      if (action.mode !== "three" && action.mode !== "bomber" && action.mode !== "moji" && action.mode !== "wiki" && action.mode !== "draw" && action.mode !== "shiri")
         throw new EngineError("不正なモードです");
       if (state.mode === action.mode) return;
       state.mode = action.mode;
@@ -537,6 +571,19 @@ export function applyAction(
       return drawKick(state, token, tokenByPublicId(state.drawPlayers ?? [], action.id));
     case "drawPass":
       return drawPass(state, token, action.index, now);
+
+    case "setShiriSeconds":
+      return setShiriSeconds(state, token, action.seconds);
+    case "setShiriLaps":
+      return setShiriLaps(state, token, action.laps);
+    case "shiriJoin":
+      return shiriJoin(state, token);
+    case "shiriLeave":
+      return shiriLeave(state, token, now);
+    case "shiriKick":
+      return shiriKick(state, token, tokenByPublicId(state.shiriPlayers ?? [], action.id), now);
+    case "shiriPass":
+      return shiriPass(state, token, action.turn, now);
 
     default: {
       const _exhaustive: never = action;

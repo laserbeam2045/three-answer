@@ -5,7 +5,7 @@
  * 本番は Upstash Redis のハッシュ（キー draw:<ルーム>:<レース番号>:live / :done）。Redis が無いときはメモリに置く
  */
 import { Redis } from "@upstash/redis";
-import type { DrawnPicture } from "../types";
+import type { DrawnPicture, ShiriPicture } from "../types";
 
 const TTL_SECONDS = 6 * 60 * 60;
 
@@ -87,4 +87,28 @@ export function saveClearedDrawing(roomId: string, game: number, picture: DrawnP
 export async function loadClearedDrawings(roomId: string, game: number): Promise<DrawnPicture[]> {
   const all = await hgetall<DrawnPicture>(key(roomId, game, "done"));
   return Object.values(all).sort((a, b) => a.index - b.index);
+}
+
+// ---------- 絵しりとり（キー shiri:<ルーム>:<ゲーム番号>:pics / :live） ----------
+
+const shiriKey = (roomId: string, game: number, kind: "pics" | "live") => `shiri:${roomId}:${game}:${kind}`;
+
+/** 描き終えた絵を保存する（field = 手番） */
+export function saveShiriPicture(roomId: string, game: number, picture: ShiriPicture): Promise<void> {
+  return hset(shiriKey(roomId, game, "pics"), String(picture.turn), picture);
+}
+
+export async function loadShiriPictures(roomId: string, game: number): Promise<ShiriPicture[]> {
+  const all = await hgetall<ShiriPicture>(shiriKey(roomId, game, "pics"));
+  return Object.values(all).sort((a, b) => a.turn - b.turn);
+}
+
+/** 描いている途中の絵（今の手番の1枚だけ。何も描いていなければ image は null） */
+export function saveShiriLive(roomId: string, game: number, live: { turn: number; image: string | null }): Promise<void> {
+  return hset(shiriKey(roomId, game, "live"), "cur", live);
+}
+
+export async function loadShiriLive(roomId: string, game: number): Promise<{ turn: number; image: string | null } | null> {
+  const all = await hgetall<{ turn: number; image: string | null }>(shiriKey(roomId, game, "live"));
+  return all.cur ?? null;
 }

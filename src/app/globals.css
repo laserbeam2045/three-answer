@@ -1729,6 +1729,13 @@ body.draw-racing * {
   user-select: none;
   -webkit-touch-callout: none;
 }
+/* 文字の入力欄は選べるようにしておく（選べないと入力できない端末がある） */
+body.draw-racing input,
+body.draw-racing textarea {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
 body.draw-racing button {
   touch-action: manipulation;
 }

@@ -35,6 +35,9 @@ import { wikiTokens } from "./wiki/text";
 import type { DrawView } from "./types";
 import { DRAW_DEFAULT_SECONDS, DRAW_MAX_PLAYERS, DRAW_MIN_PLAYERS } from "./draw/constants";
 import { drawCurrentPrompt, drawRanking } from "./draw/engine";
+import type { ShiriView } from "./types";
+import { SHIRI_DEFAULT_LAPS, SHIRI_DEFAULT_SECONDS, SHIRI_MAX_PLAYERS, SHIRI_MIN_PLAYERS, SHIRI_START_WORD } from "./shiri/constants";
+import { shiriChain, shiriDrawer } from "./shiri/engine";
 
 /**
  * 判定・結果画面で見せる正解の数の上限。ひみつ道具（3,000個以上）のように答えが多い問題で
@@ -96,7 +99,9 @@ export function redact(
           ? (state.wikiPlayers ?? [])
           : state.mode === "draw"
             ? (state.drawPlayers ?? [])
-            : Object.values(state.seats)
+            : state.mode === "shiri"
+              ? (state.shiriPlayers ?? [])
+              : Object.values(state.seats)
   );
   const spectators = Object.entries(state.clients)
     .filter(([t]) => !seatTokens.has(t))
@@ -167,6 +172,42 @@ export function redact(
     moji: mojiView(state, presence, token, now),
     wiki: wikiView(state, presence, token, now),
     draw: drawView(state, presence, token, now),
+    shiri: shiriView(state, presence, token, now),
+  };
+}
+
+/** 絵しりとりの画面用の状態。描いたもの（言葉）は答え合わせ（結果）まで誰にも見せない */
+function shiriView(state: RoomState, presence: PresenceMap, token: string, now: number): ShiriView {
+  const nameOf = (t: string) => state.clients[t]?.name ?? "（退出した人）";
+  const players = state.shiriPlayers ?? [];
+  const g = state.shiriGame ?? null;
+  const playing = state.phase === "question" && !!g;
+  const drawer = playing ? shiriDrawer(state) : null;
+  const person = (t: string) => ({ id: publicIdOf(t), name: nameOf(t), isYou: t === token });
+  const upcoming: ShiriView["upcoming"] = [];
+  if (playing && g && g.order.length > 0) {
+    const left = g.totalTurns - g.turns.length - 1;
+    for (let i = 1; i <= Math.min(5, left, g.order.length); i++) upcoming.push(person(g.order[(g.pos + i) % g.order.length]));
+  }
+  const results = state.phase === "results" && !!g;
+  const chain = results && g ? shiriChain(g, token) : null;
+  return {
+    players: players.map((t) => ({ ...person(t), active: isActive(presence[t], now) })),
+    isPlayer: players.includes(token),
+    minPlayers: SHIRI_MIN_PLAYERS,
+    maxPlayers: SHIRI_MAX_PLAYERS,
+    seconds: state.settings.shiriSeconds ?? SHIRI_DEFAULT_SECONDS,
+    laps: state.settings.shiriLaps ?? SHIRI_DEFAULT_LAPS,
+    game: g && (state.phase === "question" || state.phase === "results") ? g.game : null,
+    startWord: SHIRI_START_WORD,
+    turn: g?.turns.length ?? 0,
+    totalTurns: g?.totalTurns ?? 0,
+    drawer: drawer ? person(drawer) : null,
+    upcoming,
+    pictures: g?.turns.filter((t) => t.word !== null).length ?? 0,
+    history: playing && g ? g.turns.map((t, turn) => ({ turn, name: t.name, skipped: t.word === null })) : [],
+    chain: chain?.chain ?? null,
+    score: chain ? { linked: chain.linked, links: chain.links } : null,
   };
 }
 

@@ -21,6 +21,8 @@ import WikiJudgingView from "@/components/wiki/WikiJudgingView";
 import WikiResultsView from "@/components/wiki/WikiResultsView";
 import DrawRaceView from "@/components/draw/DrawRaceView";
 import DrawResultsView from "@/components/draw/DrawResultsView";
+import ShiriTurnView from "@/components/shiri/ShiriTurnView";
+import ShiriResultsView from "@/components/shiri/ShiriResultsView";
 
 export default function RoomPage({ params }: { params: Promise<{ roomId: string }> }) {
   const { roomId } = use(params);
@@ -107,6 +109,11 @@ export default function RoomPage({ params }: { params: Promise<{ roomId: string 
             {state.phase === "question" && <BomberQuestionView room={room} />}
             {state.phase === "judging" && <BomberJudgingView room={room} />}
             {state.phase === "results" && <BomberResultsView room={room} />}
+          </>
+        ) : state.mode === "shiri" ? (
+          <>
+            {state.phase === "question" && <ShiriTurnView room={room} />}
+            {state.phase === "results" && <ShiriResultsView room={room} />}
           </>
         ) : state.mode === "draw" ? (
           <>

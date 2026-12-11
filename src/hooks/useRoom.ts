@@ -62,6 +62,8 @@ export type DrawSubmitResult =
   | { ok: true; guesses: string[]; correct: boolean; guess?: string | null; ai?: boolean; text?: boolean }
   | { ok: false; error: string; status: number };
 
+export type ShiriPostResult = { ok: true; text: boolean } | { ok: false; error: string; status: number };
+
 export interface UseRoomResult {
   state: RedactedState | null;
   fatalError: string | null;
@@ -74,6 +76,11 @@ export interface UseRoomResult {
    * 返り値は AI の答えと、当ててもらえたか。送れなかったときは error
    */
   drawSubmit: (index: number, image: string | null) => Promise<DrawSubmitResult>;
+  /**
+   * 絵しりとり: 描いている途中の絵（live）か、描き終えた絵と言葉（submit）を送る。
+   * submit で文字が書かれていたら text: true（受け付けられない）
+   */
+  shiriPost: (body: { kind: "live" | "submit"; turn: number; image: string | null; word?: string }) => Promise<ShiriPostResult>;
   /** サーバー時刻に補正した現在時刻 */
   nowServer: () => number;
   spectatorReveal: boolean;
@@ -125,6 +132,10 @@ export function useRoom(roomId: string): UseRoomResult {
         return { ...s, settings: { ...s.settings, mojiRateMin: action.min, mojiRateMax: action.max } };
       case "setDrawSeconds":
         return { ...s, settings: { ...s.settings, drawSeconds: action.seconds }, draw: { ...s.draw, seconds: action.seconds } };
+      case "setShiriSeconds":
+        return { ...s, settings: { ...s.settings, shiriSeconds: action.seconds }, shiri: { ...s.shiri, seconds: action.seconds } };
+      case "setShiriLaps":
+        return { ...s, settings: { ...s.settings, shiriLaps: action.laps }, shiri: { ...s.shiri, laps: action.laps } };
       case "setWikiRounds":
         return { ...s, settings: { ...s.settings, wikiRounds: action.rounds }, wiki: { ...s.wiki, rounds: action.rounds } };
       case "mojiLock":
@@ -317,7 +328,35 @@ export function useRoom(roomId: string): UseRoomResult {
     [roomId, acceptState]
   );
 
+  const shiriPost = useCallback(
+    async (body: { kind: "live" | "submit"; turn: number; image: string | null; word?: string }): Promise<ShiriPostResult> => {
+      try {
+        const res = await fetchWithTimeout(
+          `/api/rooms/${roomId}/shiri`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: tokenRef.current, ...body }),
+          },
+          DRAW_TIMEOUT_MS
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          state?: RedactedState;
+          serverNow?: number;
+          result?: { text?: boolean };
+        };
+        if (!res.ok) return { ok: false, error: data.error ?? "絵を送れませんでした", status: res.status };
+        if (data.state && data.serverNow) acceptState(data.state, data.serverNow);
+        return { ok: true, text: !!data.result?.text };
+      } catch {
+        return { ok: false, error: "通信エラーが発生しました", status: 0 };
+      }
+    },
+    [roomId, acceptState]
+  );
+
   const nowServer = useCallback(() => Date.now() + offsetRef.current, []);
 
-  return { state, fatalError, actionError, connectionError, send, drawSubmit, nowServer, spectatorReveal, setSpectatorReveal };
+  return { state, fatalError, actionError, connectionError, send, drawSubmit, shiriPost, nowServer, spectatorReveal, setSpectatorReveal };
 }

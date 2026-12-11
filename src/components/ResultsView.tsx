@@ -2,6 +2,7 @@
 
 import { wikiWinnerText } from "@/lib/wiki/constants";
 import { drawWinnerText } from "@/lib/draw/constants";
+import { shiriResultText } from "@/lib/shiri/constants";
 import { useMemo, useState } from "react";
 import type { UseRoomResult } from "@/hooks/useRoom";
 import type { Role } from "@/lib/types";
@@ -329,10 +330,12 @@ export default function ResultsView({ room }: { room: UseRoomResult }) {
                 >
                   <span className="text-muted text-xs w-12 shrink-0">{i + 1}戦目</span>
                   <span className="font-bold truncate min-w-0">
-                    {r.setId === "moji" ? "ひと文字リーグ" : r.setId === "wiki" ? "黒ひげWiki一発" : r.setId === "draw" ? "お絵描きレース" : meta?.title ?? r.setId}
+                    {r.setId === "moji" ? "ひと文字リーグ" : r.setId === "wiki" ? "黒ひげWiki一発" : r.setId === "draw" ? "お絵描きレース" : r.setId === "shiri" ? "絵しりとり" : meta?.title ?? r.setId}
                   </span>
-                  {r.mode === "wiki" || r.mode === "draw" ? (
-                    <span className="ml-auto shrink-0 font-bold text-gold text-sm truncate max-w-[55%]">{r.mode === "draw" ? drawWinnerText(r) : wikiWinnerText(r)}</span>
+                  {r.mode === "wiki" || r.mode === "draw" || r.mode === "shiri" ? (
+                    <span className="ml-auto shrink-0 font-bold text-gold text-sm truncate max-w-[55%]">
+                      {r.mode === "shiri" ? shiriResultText(r) : r.mode === "draw" ? drawWinnerText(r) : wikiWinnerText(r)}
+                    </span>
                   ) : (
                   <span className="ml-auto shrink-0 font-black text-gold">
                     {r.score}
