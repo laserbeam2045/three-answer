@@ -47,7 +47,12 @@ function useLiveDrawings(roomId: string, game: number | null): Record<string, Li
   return live;
 }
 
-type Verdict = { kind: "thinking" } | { kind: "guesses"; guesses: string[] } | { kind: "error"; message: string } | null;
+type Verdict =
+  | { kind: "thinking" }
+  | { kind: "guesses"; guesses: string[] }
+  | { kind: "text" }
+  | { kind: "error"; message: string }
+  | null;
 
 /** お絵描きレースの画面（レース中） */
 export default function DrawRaceView({ room }: { room: UseRoomResult }) {
@@ -119,7 +124,7 @@ export default function DrawRaceView({ room }: { room: UseRoomResult }) {
             queuedRef.current = null;
             break;
           }
-          if (image) setVerdict({ kind: "guesses", guesses: r.guesses });
+          if (image) setVerdict(r.text ? { kind: "text" } : { kind: "guesses", guesses: r.guesses });
         } else if (r.status === 429) {
           // 速すぎた: 少し待って最新の絵で送り直す
           await new Promise((res) => setTimeout(res, 400));
@@ -258,6 +263,8 @@ export default function DrawRaceView({ room }: { room: UseRoomResult }) {
                 ) : (
                   <span className="text-muted">うーん、まだ分かりません</span>
                 )
+              ) : verdict?.kind === "text" ? (
+                <span className="text-crimson font-bold">文字が書かれています。文字を消して、絵だけで描いてください</span>
               ) : verdict?.kind === "error" ? (
                 <span className="text-crimson">{verdict.message}</span>
               ) : (

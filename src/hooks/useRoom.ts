@@ -59,7 +59,7 @@ export function setLocalName(name: string): void {
 }
 
 export type DrawSubmitResult =
-  | { ok: true; guesses: string[]; correct: boolean; guess?: string | null; ai?: boolean }
+  | { ok: true; guesses: string[]; correct: boolean; guess?: string | null; ai?: boolean; text?: boolean }
   | { ok: false; error: string; status: number };
 
 export interface UseRoomResult {
@@ -305,7 +305,7 @@ export function useRoom(roomId: string): UseRoomResult {
           error?: string;
           state?: RedactedState;
           serverNow?: number;
-          result?: { guesses: string[]; correct: boolean; guess?: string | null; ai?: boolean };
+          result?: { guesses: string[]; correct: boolean; guess?: string | null; ai?: boolean; text?: boolean };
         };
         if (!res.ok || !data.result) return { ok: false, error: data.error ?? "AI に絵を見せられませんでした", status: res.status };
         if (data.state && data.serverNow) acceptState(data.state, data.serverNow);

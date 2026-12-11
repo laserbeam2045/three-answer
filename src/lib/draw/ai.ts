@@ -1,6 +1,6 @@
 /**
  * お絵描きレースの判定（サーバー専用）。
- * 1. Claude に絵だけを見せて（お題は教えない）、何の絵かの答えを最大3つもらう
+ * 1. Claude に絵だけを見せて（お題は教えない）、何の絵かの答えを最大3つもらう。文字が書かれていないかも見てもらい、書かれていたらはじく
  * 2. 答えがお題と同じかを、手元の照合（表記をそろえて比べる）で確かめ、一致しなければ Jev に表記ゆれ・言い換えを判定させる
  * Claude を使うには環境変数 ANTHROPIC_API_KEY が要る
  */
@@ -23,14 +23,17 @@ const SYSTEM = [
   `Reply with up to ${MAX_GUESSES} guesses, most likely first. Each guess must be a short everyday Japanese noun written the way Japanese people normally write it (e.g. 「ねこ」「くるま」「りんご」「傘」), not a description of the lines or shapes.`,
   "Give different things as the guesses, not synonyms of the same thing.",
   "If the canvas is empty, reply with an empty list.",
+  "Players are not allowed to write words. Set has_text to true if the canvas contains any readable writing: letters, words, hiragana, katakana, kanji or other characters (even a single character, even if it is part of the picture, like a word on a sign or a label).",
+  "Digits that naturally belong to the object (numbers on a clock face or a calendar) and plain shapes that merely look like a letter (a circle, a cross, a tick) do not count. If you are not sure, set has_text to false.",
 ].join("\n");
 
 const SCHEMA = {
   type: "object",
   properties: {
+    has_text: { type: "boolean" },
     guesses: { type: "array", items: { type: "string" } },
   },
-  required: ["guesses"],
+  required: ["has_text", "guesses"],
   additionalProperties: false,
 } as const;
 
@@ -53,15 +56,22 @@ export function parseImageDataUrl(dataUrl: unknown): { mediaType: "image/png" | 
   return { mediaType: m[1] as "image/png" | "image/jpeg" | "image/webp", data: m[2] };
 }
 
-/** 絵を Claude に見せて、何の絵かの答え（最大3つ）をもらう */
-export async function guessDrawing(dataUrl: string, client: Anthropic = anthropic()): Promise<string[]> {
+export interface DrawingGuess {
+  /** 何の絵かの答え（可能性の高い順、最大3つ） */
+  guesses: string[];
+  /** 文字が書かれている（文字で答えを伝える不正。はじく） */
+  hasText: boolean;
+}
+
+/** 絵を Claude に見せて、何の絵かの答え（最大3つ）と、文字が書かれているかをもらう */
+export async function guessDrawing(dataUrl: string, client: Anthropic = anthropic()): Promise<DrawingGuess> {
   const img = parseImageDataUrl(dataUrl);
   if (!img) throw new DrawAiError("絵の形式が正しくありません");
   let res: Anthropic.Message;
   try {
     res = await client.messages.create({
       model: DRAW_MODEL,
-      max_tokens: 200,
+      max_tokens: 250,
       // 速く返してほしいので、考える時間を取らせない
       thinking: { type: "disabled" },
       output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
@@ -80,18 +90,21 @@ export async function guessDrawing(dataUrl: string, client: Anthropic = anthropi
     console.warn("[draw] Claude request failed:", e instanceof Error ? e.message : e);
     throw new DrawAiError("AI に絵を見せられませんでした。もう一度描いてみてください");
   }
-  if (res.stop_reason === "refusal") return [];
+  if (res.stop_reason === "refusal") return { guesses: [], hasText: false };
   const text = res.content.find((b): b is Anthropic.TextBlock => b.type === "text")?.text ?? "";
   try {
-    const parsed = JSON.parse(text) as { guesses?: unknown };
+    const parsed = JSON.parse(text) as { guesses?: unknown; has_text?: unknown };
     const guesses = Array.isArray(parsed.guesses) ? parsed.guesses : [];
-    return guesses
-      .filter((g): g is string => typeof g === "string")
-      .map((g) => g.trim().slice(0, 30))
-      .filter(Boolean)
-      .slice(0, MAX_GUESSES);
+    return {
+      guesses: guesses
+        .filter((g): g is string => typeof g === "string")
+        .map((g) => g.trim().slice(0, 30))
+        .filter(Boolean)
+        .slice(0, MAX_GUESSES),
+      hasText: parsed.has_text === true,
+    };
   } catch {
-    return [];
+    return { guesses: [], hasText: false };
   }
 }
 

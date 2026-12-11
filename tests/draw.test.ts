@@ -181,10 +181,10 @@ describe("Claude に絵を見せる", () => {
   it("答えを最大3つ受け取る。お題は教えない", async () => {
     const create = vi.fn(async (_req: unknown) => ({
       stop_reason: "end_turn",
-      content: [{ type: "text", text: JSON.stringify({ guesses: ["ねこ", " 犬 ", "", "うさぎ", "くま"] }) }],
+      content: [{ type: "text", text: JSON.stringify({ has_text: false, guesses: ["ねこ", " 犬 ", "", "うさぎ", "くま"] }) }],
     }));
     const client = { messages: { create } } as unknown as Anthropic;
-    expect(await guessDrawing(png, client)).toEqual(["ねこ", "犬", "うさぎ"]);
+    expect(await guessDrawing(png, client)).toEqual({ guesses: ["ねこ", "犬", "うさぎ"], hasText: false });
     const req = create.mock.calls[0][0] as { model: string; messages: { content: { type: string; source?: { data: string } }[] }[] };
     expect(req.model).toBe("claude-haiku-5-5");
     expect(req.messages[0].content[0]).toMatchObject({ type: "image", source: { data: "iVBORw0KGgo=" } });
@@ -192,6 +192,13 @@ describe("Claude に絵を見せる", () => {
 
   it("断られたときは答えなし", async () => {
     const client = { messages: { create: async () => ({ stop_reason: "refusal", content: [] }) } } as unknown as Anthropic;
-    expect(await guessDrawing(png, client)).toEqual([]);
+    expect(await guessDrawing(png, client)).toEqual({ guesses: [], hasText: false });
+  });
+
+  it("文字が書かれているかを受け取る（はっきり true のときだけ）", async () => {
+    const reply = (body: unknown) =>
+      ({ messages: { create: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(body) }] }) } }) as unknown as Anthropic;
+    expect(await guessDrawing(png, reply({ has_text: true, guesses: ["ねこ"] }))).toEqual({ guesses: ["ねこ"], hasText: true });
+    expect(await guessDrawing(png, reply({ has_text: "yes", guesses: [] }))).toEqual({ guesses: [], hasText: false });
   });
 });

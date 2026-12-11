@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useRef, useState } from "react";
+import { use, useRef, useState } from "react";
 import { useRoom, type UseRoomResult } from "@/hooks/useRoom";
 import type { Action, RedactedState } from "@/lib/types";
 import { useScrollTopOnChange } from "@/hooks/useScrollTopOnChange";
@@ -29,23 +29,26 @@ export default function RoomPage({ params }: { params: Promise<{ roomId: string 
 
   // 結果画面は、ほかの人がロビーに戻しても、自分で「ロビーに戻る」を押すまで見ていられるようにする。
   // ルームがロビーに戻ったら、最後に見ていた結果を手元に残して表示し続ける（次のゲームが始まったらそちらを出す）
+  // ロビーに戻ったことは、描き直しの前に（同じ描画の中で）反映する。後から切り替えると、一瞬ロビーが出て、
+  // 画面の切り替えとして一番上までスクロールされたり、結果画面が作り直されたりする
   const [kept, setKept] = useState<RedactedState | null>(null);
-  const lastResultsRef = useRef<RedactedState | null>(null);
+  const [lastResults, setLastResults] = useState<RedactedState | null>(null);
+  const [seenState, setSeenState] = useState<RedactedState | null>(null);
   const leavingRef = useRef(false);
-  useEffect(() => {
+  if (live.state !== seenState) {
+    setSeenState(live.state);
     const s = live.state;
-    if (!s) return;
-    if (s.phase === "results") {
-      lastResultsRef.current = s;
+    if (s?.phase === "results") {
+      setLastResults(s);
       leavingRef.current = false;
-    } else if (s.phase === "lobby") {
-      if (lastResultsRef.current && !leavingRef.current) setKept(lastResultsRef.current);
-      lastResultsRef.current = null;
-    } else {
-      lastResultsRef.current = null;
+    } else if (s?.phase === "lobby") {
+      if (lastResults && !leavingRef.current) setKept(lastResults);
+      setLastResults(null);
+    } else if (s) {
+      setLastResults(null);
       setKept(null);
     }
-  }, [live.state]);
+  }
 
   const send = async (action: Action) => {
     // 結果を手元に残して見ているときの「ロビーに戻る」は、表示を切り替えるだけ（ルームはもうロビー）

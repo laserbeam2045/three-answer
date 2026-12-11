@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { buildPictureCard, savePictureBlob, type PictureCardText } from "./pictureCard";
 
 /**
  * 絵を大きく見る（ファイブボンバーの写真の拡大と同じ操作）。
@@ -65,6 +66,7 @@ export default function PictureZoom({
   lines = [],
   position,
   onNavigate,
+  save,
   getOrigin,
   onClose,
 }: {
@@ -78,6 +80,8 @@ export default function PictureZoom({
   position?: { index: number; count: number };
   /** 前（-1）・次（+1）の絵へ */
   onNavigate?: (dir: -1 | 1) => void;
+  /** 指定すると「画像を保存」ボタンを出す。保存する画像には、絵といっしょにこの文字を入れる */
+  save?: { fileName: string; card: PictureCardText };
   /** 元の絵の要素（開く・閉じる動きの起点。見つからないときは、その場で拡大・縮小する） */
   getOrigin: () => HTMLElement | null;
   onClose: () => void;
@@ -99,6 +103,39 @@ export default function PictureZoom({
     samples: { x: number; y: number; t: number }[];
   } | null>(null);
   const [side, setSide] = useState(fitSide);
+
+  // 保存する画像は、見ている絵が変わるたびに前もってつくっておく（スマホの共有シートはタップの直後にしか開けないため）
+  const [saveBlob, setSaveBlob] = useState<{ key: string; blob: Blob } | null>(null);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "error">("idle");
+  const saveSpec = save && image ? JSON.stringify([image.length, save.fileName, save.card]) : null;
+  useEffect(() => {
+    setSaveState("idle");
+    if (!save || !image) return;
+    let stopped = false;
+    const key = itemKey;
+    buildPictureCard(image, save.card)
+      .then((blob) => {
+        if (!stopped) setSaveBlob({ key, blob });
+      })
+      .catch(() => {
+        if (!stopped) setSaveState("error");
+      });
+    return () => {
+      stopped = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itemKey, saveSpec]);
+  const readyBlob = saveBlob && saveBlob.key === itemKey ? saveBlob.blob : null;
+  const onSave = async () => {
+    if (!save || !readyBlob || saveState === "saving") return;
+    setSaveState("saving");
+    try {
+      await savePictureBlob(readyBlob, save.fileName);
+      setSaveState("idle");
+    } catch {
+      setSaveState("error");
+    }
+  };
 
   const multi = !!position && position.count > 1 && !!onNavigate;
   const canGo = (dir: -1 | 1) => multi && position!.index + dir >= 0 && position!.index + dir < position!.count;
@@ -357,6 +394,19 @@ export default function PictureZoom({
             {l}
           </p>
         ))}
+        {save && image && (
+          <button
+            type="button"
+            onClick={() => void onSave()}
+            disabled={!readyBlob || saveState === "saving"}
+            className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-gold/50 bg-white/5 hover:bg-white/15 px-4 py-1.5 text-sm font-bold text-gold-2 cursor-pointer disabled:opacity-50 disabled:cursor-default"
+          >
+            <svg aria-hidden viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
+            </svg>
+            {saveState === "error" ? "保存できませんでした" : "画像を保存"}
+          </button>
+        )}
         {multi && (
           <p className="mt-1 text-[11px] text-white/45 tabular-nums">
             {position!.index + 1} / {position!.count}

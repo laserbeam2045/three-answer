@@ -166,6 +166,17 @@ export default function DrawResultsView({ room }: { room: UseRoomResult }) {
           lines={[`${zoom.name}さんの絵`, `AI「${zoom.picture.guess}」${zoom.picture.ai ? "（AI判定）" : ""}`]}
           position={{ index: zoomAt!, count: flat.length }}
           onNavigate={(dir) => setZoomAt((i) => (i === null ? i : Math.min(flat.length - 1, Math.max(0, i + dir))))}
+          save={{
+            fileName: `お絵描きレース_${zoom.picture.prompt}_${zoom.name}.png`.replace(/[\\/:*?"<>|\s]+/g, "_"),
+            card: {
+              title: `お題「${zoom.picture.prompt}」`,
+              lines: [
+                `${zoom.name}さんの作品`,
+                `AI の答え「${zoom.picture.guess}」→ 正解${zoom.picture.ai ? "（言い換えとして判定）" : ""}`,
+              ],
+              footer: `Three Answer ・ お絵描きレース ・ ${new Date().toLocaleDateString("ja-JP")}`,
+            },
+          }}
           getOrigin={() => zoomOrigin(`res-${zoom.picture.id}-${zoom.picture.index}`)}
           onClose={() => setZoomAt(null)}
         />

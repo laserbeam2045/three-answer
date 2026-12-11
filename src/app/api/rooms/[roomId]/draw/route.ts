@@ -63,11 +63,19 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ roomId: st
 
     // 開発中に AI の鍵が無くても画面を確かめられるよう、DRAW_FAKE_AI=1 なら、ある程度描き込んだ絵をお題として当てる（本番では使わない）
     const fake = process.env.NODE_ENV !== "production" && process.env.DRAW_FAKE_AI === "1";
-    const guesses = fake
-      ? image.length > 9000
-        ? ["なにか", prompt.accept?.[0] ?? prompt.display]
-        : ["せん", "まる"]
+    // （開発用: DRAW_FAKE_AI_TEXT=1 なら、文字が書かれている扱いにする）
+    const seen = fake
+      ? {
+          guesses: image.length > 9000 ? ["なにか", prompt.accept?.[0] ?? prompt.display] : ["せん", "まる"],
+          hasText: process.env.DRAW_FAKE_AI_TEXT === "1",
+        }
       : await guessDrawing(image);
+    // 文字が書かれていたら、当たっていても認めない（AI の答えも見せない）
+    if (seen.hasText) {
+      await saveLiveDrawing(roomId, game, id, { index, prompt: prompt.display, image, guesses: [], at: now });
+      return NextResponse.json({ result: { guesses: [], correct: false, text: true } });
+    }
+    const guesses = seen.guesses;
     const judged = guesses.length > 0 ? await judgeDrawGuesses(prompt, guesses) : { correct: false, guess: null, ai: false };
     if (!judged.correct) {
       await saveLiveDrawing(roomId, game, id, { index, prompt: prompt.display, image, guesses, at: now });
